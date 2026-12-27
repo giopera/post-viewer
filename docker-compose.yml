@@ -1,0 +1,54 @@
+# post-viewer: post offices, post boxes and lockers of Poste Italiane compared with
+# OSM, and the public API.
+#
+# OpenStreetMap data and the database live in the OSM updater stack
+# (github.com/giopera/osm-updater): start that one first. This stack joins its Docker
+# network "osm", registers its feed with the updater and keeps
+# its own tables in the schema "post" of the updater's PostGIS.
+#
+# Start with:  docker compose up -d
+# The API listens on 127.0.0.1:${API_PORT:-8091}; point your reverse proxy
+# (api-poste.giope.re) at it.
+name: post-viewer
+
+x-app: &app
+  image: ${IMAGE:-ghcr.io/giopera/post-viewer:latest}
+  build: ./backend
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # Login made with: docker compose exec updater osm-updater add-client post  (in the osm-updater stack)
+    DATABASE_URL: ${POST_DATABASE_URL:?set POST_DATABASE_URL in .env}
+    UPDATER_URL: ${UPDATER_URL:-http://osm-updater:8000}
+  volumes:
+    - appdata:/data
+  networks: [osm]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  worker:
+    <<: *app
+    command: ["worker"]
+    stop_grace_period: 30s
+
+  api:
+    <<: *app
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8091}:8000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/post", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  osm:
+    external: true
+
+volumes:
+  appdata:
