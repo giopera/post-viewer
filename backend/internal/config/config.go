@@ -94,7 +94,7 @@ func Load() *Config {
 		DataDir:     env("DATA_DIR", "/data"),
 
 		PosteAPI:         env("POSTE_API", "https://mapcollection.poste.it"),
-		PosteCrawl:       env("POSTE_CRAWL", "true") == "true",
+		PosteCrawl:       env("POSTE_CRAWL", "false") == "true",
 		CrawlDays:        envInt("POSTE_CRAWL_DAYS", 7),
 		CrawlDelayMS:     envInt("POSTE_CRAWL_DELAY_MS", 1500),
 		PosteMinRatio:    envFloat("POSTE_MIN_RATIO", 0.8),

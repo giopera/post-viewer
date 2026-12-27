@@ -45,8 +45,8 @@ thousand requests. They still cover the whole country, so new places are found. 
 request at a time, one every 1.5 s, and reads each kind once a week. Progress is in the database: a
 restart goes on from where it was. A list much smaller than the previous one is refused.
 
-Poste's firewall refuses some callers (HTTP 403): on 2026-12-27 it refused a cloud machine for the whole
-of poste.it. The program says who it is (`USER_AGENT`) and does not go around a refusal: it leaves that
+**The reader is off by default** (`POSTE_CRAWL=false`). Poste's firewall refuses programs (HTTP 403, seen
+on 2026-12-27 from a cloud machine and from a home connection). The program says who it is (`USER_AGENT`) and does not go around a refusal: it leaves that
 reading, tries again after a day, and the site goes on with All The Places. `post worker probe` tells in
 three requests whether your server is accepted, and prints a place of each kind as given and as read. The
 lockers and the Punto Poste shops were written from the names used on Poste's page and **not yet tried on
@@ -72,7 +72,7 @@ Read every week, one request each half second. Looked at on 2026-12-27 and **not
 | Courier | Why |
 | --- | --- |
 | BRT | robots.txt of mybrt.it excludes everything |
-| DHL | robots.txt excludes the service of the map; the official Location Finder API needs a key |
+| DHL | robots.txt excludes the service of the map; the terms of the official API do not allow storing its places or building a database with them |
 | GLS | the search is in a part excluded by robots.txt, one town at a time |
 | UPS, Mail Boxes Etc. | access refused (HTTP 403) |
 
