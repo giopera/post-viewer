@@ -1,0 +1,147 @@
+# Poste (post-viewer)
+
+Sister project of [CSCS](https://github.com/giopera/pun-viewer) (charging stations) and
+[FSCS](https://github.com/giopera/fuel-viewer) (fuel), for the post. It matches the post offices, post
+boxes and parcel lockers on the map of Poste Italiane with **OpenStreetMap**. It is not a site of Poste
+Italiane.
+
+- **Web panel:** `web/` (static, GitHub Pages; at <https://poste.giope.re>)
+- **API:** `backend/` (Go, Docker Compose; at <https://api-poste.giope.re>)
+
+```
+ osm-updater stack: OSM Italy + minutely diffs ──► PostGIS ──► view osm_feeds.post_italy
+                                                                      │
+ this stack:  map of poste.it ─────► places ──► comparison ◄──────────┘ ──► API ──► web
+              All The Places ──────►   │              └──► .osm.pbf dumps
+              (first start, fallback)
+```
+
+## Data sources
+
+**The API behind the map of poste.it** (`mapcollection.poste.it`). It has no way to ask for everything:
+
+| Kind | Endpoint | How it is read |
+| --- | --- | --- |
+| Offices (`UfficioPostale`) | `v2/map/geoListByComune` | Pages of 50, about 250 requests |
+| Boxes (`CassettaPostale`) | `v3/map/geoList` | By area: at most 20 for each request, so a full area is split in two |
+| Lockers (`PuntoPosteLocker`) | `v3/map/geoList` | As the boxes |
+
+The areas start from the places already known, about 12 in each, so a reading of the boxes takes a few
+thousand requests. They still cover the whole country, so new places are found. The worker makes one
+request at a time, one every 1.5 s, and reads each kind once a week. Progress is in the database: a
+restart goes on from where it was. A list much smaller than the previous one is refused.
+
+Poste's firewall refuses some callers (HTTP 403): on 2026-12-27 it refused a cloud machine for the whole
+of poste.it. The program says who it is (`USER_AGENT`) and does not go around a refusal: it leaves that
+reading, tries again after a day, and the site goes on with All The Places. `post worker probe` tells in
+three requests whether your server is accepted, and prints a place of each kind as given and as read. The
+lockers were written from the names used on Poste's page and **not yet tried on a real answer**: look at
+that output first.
+
+**[All The Places](https://www.alltheplaces.xyz/)** (spiders `poste_italiane_it` and
+`poste_italiane_postboxes_it`) reads offices and boxes every week. It fills the site at the first start,
+and again if poste.it stops answering for three weeks. It has no lockers of Poste: without a reading of
+Poste's map, the lockers on OSM are shown but not compared.
+
+What to know about the data:
+
+- **No open licence was found, so nothing of it may be copied into OSM.** The page opens the editors on
+  the right spot and at most prepares the tags that say what the object is (`amenity`, `operator`,
+  `brand`). Codes and times are on the plate of the box and at the door of the office: go and look.
+- The opening hours are those of the next seven days. When there is a holiday among them (or 14 August,
+  24 and 31 December, when offices close early), that weekday is taken from an earlier reading, or left
+  out of the comparison.
+- About 600 boxes share their position with boxes at other addresses: the page marks it as approximate.
+
+## Comparison with OSM
+
+The code of Poste is what mappers put in `ref`: the *frazionario* of an office (`42002`), the number on
+the plate of a box (`L8580012`). Only objects of the same kind are compared, and never those of other
+companies (InPost, Amazon, DHL, Mail Boxes Etc., Poste Vaticane...).
+
+| `match_type` | Meaning |
+| --- | --- |
+| `ref` | The OSM object has the code, within 5 km (`REF_RADIUS_M`; farther, the code is taken as a mistake). |
+| `near` | An office within 75 m, a box or a locker within 50 m. |
+| `probable` | A box or a locker within 150 m. An office within 250 m, or 500 m with a similar name or the same address. |
+| `poste_only` | Not found on OSM. |
+| `osm_only` | On OSM, without a place of Poste: closed, removed, or not of Poste. |
+
+Matching is one-to-one, best score first. `ambiguous` flags another candidate that was almost as good.
+
+`tag_status` (matched places): `ok`, `missing` or `conflict`. Compared: `operator` and `ref`; `phone` and
+`opening_hours` of the offices; `collection_times` of the boxes; `brand` and `opening_hours` of the
+lockers. Hours are compared day by day, and only plain weekly values. `diff` gives `[poste, osm, state]`
+per differing key.
+
+## API
+
+Read-only JSON with ETag caching and gzip. `GET /docs` has the OpenAPI page.
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /v1/places?bbox=minLon,minLat,maxLon,maxLat` | Results as GeoJSON (grid clusters when more than `limit`). Filters: `types`, `tags`, `kinds` (`ufficio`, `cassetta`, `locker`), `ambiguous`, `name`. |
+| `GET /v1/places/{id}` | Full record (`uff:42002`, `cas:L8580012`, `loc:<code>` or `osm:n123`). |
+| `GET /v1/stats?by=match_type\|province` | Counts. |
+| `GET /v1/status` | Lists of Poste, reading in progress, OSM feed, last rebuild, errors and warnings. |
+| `GET /v1/unplaced` | Places without a position and not found on OSM. |
+| `GET /v1/dumps/latest.osm.pbf` | The latest comparison as an OSM PBF. |
+
+## Running the API (Docker)
+
+It needs a running [osm-updater](https://github.com/giopera/osm-updater) stack on the same host, and uses
+its own schema (`post`), feed (`post_italy`) and port (8091).
+
+```sh
+# 1. In the osm-updater directory: a database login
+docker compose exec updater osm-updater add-client post
+
+# 2. Here
+git clone https://github.com/giopera/post-viewer.git && cd post-viewer
+cp .env.example .env        # set POST_DATABASE_URL (step 1) and UPDATER_TOKEN (the updater's CONTROL_TOKEN)
+docker compose up -d
+docker compose logs -f worker
+```
+
+Then point `api-poste.giope.re` at `127.0.0.1:8091`. The new feed makes the updater read its Italy extract
+again: the other sites get no OSM changes until that ends (some minutes). Offices and boxes are there as
+soon as the feed is ready; lockers after the first reading of Poste's map, if it accepts your server:
+
+```sh
+docker compose exec worker post worker probe
+```
+
+To update: `git pull && docker compose pull && docker compose up -d`.
+
+```sh
+docker compose exec worker post worker conflate   # rebuild the comparison now
+curl -s localhost:8091/v1/status | jq
+```
+
+## Web panel
+
+A static page in Italian (MapLibre GL, no build step). Test it with
+`python -m http.server -d web 5173` and `http://localhost:5173/?api=http://localhost:8091`.
+
+`?r=<id>` in the address opens a place (`uff:42002`, `n123`), so an open place can be shared.
+
+`web/ui.css` and `web/ui.js` are the same files in all the map sites; `data-site` on `<body>` selects
+the site. After a change, copy both files to the other repositories.
+
+## Development
+
+```sh
+cd backend
+go vet ./... && go test ./...
+go build -o post ./cmd/post
+./post import ufficio poste_italiane_it.geojson    # load a file of All The Places
+DATA_DIR=./data ./post serve                       # API on :8000
+```
+
+## Licences and attribution
+
+- Code: MIT (see `LICENSE`).
+- Offices, boxes and lockers: Poste Italiane, no open licence. Matched and normalised here.
+- OpenStreetMap data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The comparison output contains OSM data.
+- MapLibre GL JS 4.7.1: BSD-3-Clause, in `web/vendor/` with its licence.
+- Basemap: MapTiler with a key, otherwise the OSM vector tiles and the CC0 "colorful" style in `web/basemap/`.

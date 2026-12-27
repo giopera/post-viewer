@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Poste: quali uffici e cassette mancano su OSM</title>
+  <meta name="description" content="Mappa degli uffici postali, delle cassette e dei locker di Poste Italiane confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://poste.giope.re/">
+  <meta property="og:site_name" content="giope.re">
+  <meta property="og:locale" content="it_IT">
+  <meta property="og:title" content="Poste: quali uffici e cassette mancano su OSM">
+  <meta property="og:description" content="Mappa degli uffici postali, delle cassette e dei locker di Poste Italiane confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
+  <meta property="og:image" content="https://poste.giope.re/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Mappa dell'Italia con gli uffici postali e le cassette trovati e mancanti su OpenStreetMap">
+  <meta name="twitter:card" content="summary_large_image">
+  <script>/* Tema scelto su un sito di giope.re, altrimenti quello del sistema (vedi ui.js). */
+    document.documentElement.dataset.theme = (document.cookie.match(/(?:^|; )giope_theme=(light|dark)/) || [])[1]
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+  <link rel="preconnect" href="https://api.maptiler.com" crossorigin>
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-site="poste">
+  <main id="map"></main>
+
+  <!-- ui.js aggiunge testata, elenco dei siti, ricerca, stato dei dati e dettagli. -->
+  <aside id="panel" class="panel">
+    <div id="panel-body" class="panel-body">
+      <section id="legend" aria-label="Legenda e filtri">
+        <div id="legend-compare"></div>
+      </section>
+      <div id="about">
+        <p>Gli uffici postali, le cassette e i locker sulla mappa di Poste Italiane confrontati con OpenStreetMap.
+          I cerchi sono uffici, i quadrati cassette, i rombi locker. I simboli sbiaditi hanno una posizione solo approssimativa.</p>
+        <p><b>Non copiare i dati di Poste su OpenStreetMap:</b> non hanno una licenza aperta. Usa la mappa per sapere dove andare a guardare:
+          codice e orari sono scritti sulla targhetta della cassetta e all'ingresso dell'ufficio.</p>
+        <p>Dati: <a href="https://www.poste.it/cerca/index.html">mappa di Poste Italiane</a>, anche tramite <a href="https://www.alltheplaces.xyz/">All The Places</a>;
+          © <a href="https://www.openstreetmap.org/copyright">contributori di OpenStreetMap</a> (ODbL). Questo sito non è di Poste Italiane.</p>
+        <p><a id="dump" href="#">Ultima esportazione (.osm.pbf)</a> · <a href="https://github.com/giopera/post-viewer">Codice sorgente</a></p>
+      </div>
+    </div>
+  </aside>
+
+  <script src="vendor/maplibre-gl.js"></script>
+  <script src="ui.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

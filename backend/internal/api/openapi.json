@@ -1,0 +1,176 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Post viewer API",
+    "version": "0.1.0",
+    "description": "Comparison of the post offices, post boxes and parcel lockers of Poste Italiane (map of poste.it) with OpenStreetMap (ODbL). Not an official service of Poste Italiane."
+  },
+  "paths": {
+    "/v1/places": {
+      "get": {
+        "summary": "Comparison results in a bounding box (GeoJSON), clustered when too many",
+        "parameters": [
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": true,
+            "description": "minLon,minLat,maxLon,maxLat",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "types",
+            "in": "query",
+            "required": false,
+            "description": "comma-separated match types: ref, near, probable, poste_only, osm_only",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "required": false,
+            "description": "comma-separated tag statuses: ok, missing, conflict",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "required": false,
+            "description": "comma-separated: ufficio, cassetta, locker",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ambiguous",
+            "in": "query",
+            "required": false,
+            "description": "true or false",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "substring of the name on Poste's map or on OSM",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "max features (default 4000)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "grid",
+            "in": "query",
+            "required": false,
+            "description": "cluster cells across the bbox (default 48)",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GeoJSON FeatureCollection"
+          }
+        }
+      }
+    },
+    "/v1/places/{id}": {
+      "get": {
+        "summary": "Full record: Poste's data, OSM tags, differences, candidates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "uff:42002, cas:L8580012, loc:<code> or osm:n123",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GeoJSON Feature"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/v1/stats": {
+      "get": {
+        "summary": "Counts per match type, or per match type within each province",
+        "parameters": [
+          {
+            "name": "by",
+            "in": "query",
+            "required": false,
+            "description": "match_type or province",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "match_type",
+                "province"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "summary": "Data freshness: Poste's lists, OSM feed, last rebuild, errors",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/unplaced": {
+      "get": {
+        "summary": "Places without coordinates in Poste's data and not found on OSM",
+        "responses": {
+          "200": {
+            "description": "{total, rows: [{id, kind, tags}]}"
+          }
+        }
+      }
+    },
+    "/v1/dumps/latest.osm.pbf": {
+      "get": {
+        "summary": "Latest comparison as an OSM PBF (poste:*, osm:*, match:* tags)",
+        "responses": {
+          "200": {
+            "description": "PBF file"
+          },
+          "404": {
+            "description": "no export yet"
+          }
+        }
+      }
+    }
+  }
+}
