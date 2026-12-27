@@ -25,6 +25,10 @@ type Config struct {
 	ATPLatestURL     string
 	ATPCheckInterval int
 	FallbackDays     int
+	// The couriers with a list of their own, read every CourierDays.
+	InPostAPI    string
+	FedExLocator string
+	CourierDays  int
 
 	// OpenStreetMap data comes from the OSM updater (github.com/giopera/osm-updater).
 	UpdaterURL           string
@@ -40,6 +44,9 @@ type Config struct {
 	BoxMatchM           float64
 	LockerNearM         float64
 	LockerMatchM        float64
+	PickupNearM         float64
+	PickupMatchM        float64
+	HostRefreshDays     int
 	RefRadiusM          float64
 	ConflateMinInterval int
 	ExportsKeep         int
@@ -95,6 +102,10 @@ func Load() *Config {
 		ATPCheckInterval: envInt("ATP_CHECK_INTERVAL", 86400),
 		FallbackDays:     envInt("POSTE_FALLBACK_DAYS", 21),
 
+		InPostAPI:    env("INPOST_API", "https://api-it-points.easypack24.net"),
+		FedExLocator: env("FEDEX_LOCATOR", "https://local.fedex.com/it/search"),
+		CourierDays:  envInt("COURIER_DAYS", 7),
+
 		UpdaterURL:           env("UPDATER_URL", "http://osm-updater:8000"),
 		UpdaterToken:         env("UPDATER_TOKEN", ""),
 		OSMFeedName:          env("OSM_FEED_NAME", "post_italy"),
@@ -107,6 +118,9 @@ func Load() *Config {
 		BoxMatchM:           envFloat("BOX_MATCH_M", 150),
 		LockerNearM:         envFloat("LOCKER_NEAR_M", 50),
 		LockerMatchM:        envFloat("LOCKER_MATCH_M", 150),
+		PickupNearM:         envFloat("PICKUP_NEAR_M", 75),
+		PickupMatchM:        envFloat("PICKUP_MATCH_M", 150),
+		HostRefreshDays:     envInt("HOST_REFRESH_DAYS", 10),
 		RefRadiusM:          envFloat("REF_RADIUS_M", 5000),
 		ConflateMinInterval: envInt("CONFLATE_MIN_INTERVAL", 180),
 		ExportsKeep:         envInt("EXPORTS_KEEP", 14),

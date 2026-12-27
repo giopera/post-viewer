@@ -1,9 +1,10 @@
-// Package conflate matches the post offices, post boxes and parcel lockers of
-// Poste Italiane to the ones on OSM.
+// Package conflate matches the post offices and post boxes of Poste Italiane,
+// and the parcel lockers and pickup points of Poste and of the couriers, to the
+// ones on OSM.
 //
 // Every result has independent classifications plus flags.
 //
-// Match type (how the place of Poste was found on OSM):
+// Match type (how a place of a list was found on OSM):
 //
 //	ref         the OSM object carries its code (ref), within RefRadius (5 km).
 //	near        an OSM object of the same kind within Near.
@@ -11,9 +12,10 @@
 //	            if OSM says it is of Poste or has no name to compare (offices are
 //	            seldom closer than 300 m), farther with a similar name or the
 //	            same address.
+//	host        a pickup point whose shop is on OSM, without this service.
 //	poste_only  no suitable OSM object.
-//	osm_only    an OSM object of Poste (offices and boxes: also of nobody in
-//	            particular) with no place of Poste assigned.
+//	osm_only    an OSM object (offices and boxes: of Poste or of nobody in
+//	            particular) with no place of a list assigned.
 //
 // Tag status (matched places only):
 //
@@ -21,7 +23,9 @@
 //	missing    no conflicts, but some tags are absent on OSM.
 //	conflict   at least one tag is present on both sides with different values.
 //
-// Kind: ufficio, cassetta or locker; only objects of the same kind are matched.
+// Kind: ufficio, cassetta, locker or ritiro (shops and branches where parcels are
+// handed over); only objects of the same kind are matched, and lockers and pickup
+// points only within their network (nets.go).
 // ambiguous: another OSM object is an almost equally good candidate. approx:
 // Poste puts places with different addresses in the same position.
 package conflate
@@ -45,11 +49,12 @@ const (
 	Ufficio  = "ufficio"
 	Cassetta = "cassetta"
 	Locker   = "locker"
+	Ritiro   = "ritiro"
 )
 
 // ModelVersion: bump when the meaning of the result table changes; the worker
 // then rebuilds the comparison on start-up instead of waiting for new data.
-const ModelVersion = 1
+const ModelVersion = 2
 
 func splitValues(v any) []string {
 	var out []string
@@ -77,6 +82,9 @@ func OSMKind(osm Tags) string {
 	if strings.Contains(str(osm["vending"]), "parcel_") {
 		return Locker
 	}
+	if IsPartner(osm) || str(osm["office"]) == "courier" || str(osm["amenity"]) == "post_depot" {
+		return Ritiro
+	}
 	return ""
 }
 
@@ -90,7 +98,10 @@ var codeRe = map[string]*regexp.Regexp{
 // Codes are the codes an OSM object carries in ref ("42002", "Frazionario
 // 42002"), as identifiers of the places (uff:42002).
 func Codes(kind string, osm Tags) []string {
-	prefix := map[string]string{Ufficio: "uff:", Cassetta: "cas:", Locker: "loc:"}[kind]
+	prefix := map[string]string{Ufficio: "uff:", Cassetta: "cas:"}[kind]
+	if prefix == "" {
+		return netCodes(kind, osm)
+	}
 	ref := strings.ToUpper(str(osm["ref"]))
 	found := splitValues(ref)
 	if re := codeRe[kind]; re != nil {
@@ -105,7 +116,7 @@ func Codes(kind string, osm Tags) []string {
 
 // Owner of an OSM object.
 const (
-	OfPoste = iota
+	Ours = iota
 	Unknown
 	OfOthers
 )
@@ -121,7 +132,7 @@ var (
 // operator and brand, then by name.
 func Owner(osm Tags) int {
 	if str(osm["operator:wikidata"]) == "Q495026" || str(osm["brand:wikidata"]) == "Q495026" || str(osm["brand:wikidata"]) == "Q110748322" {
-		return OfPoste
+		return Ours
 	}
 	for _, keys := range [][]string{{"operator", "brand", "network"}, {"name", "official_name", "alt_name"}} {
 		others, some := false, false
@@ -134,7 +145,7 @@ func Owner(osm Tags) int {
 			o := othersRe.MatchString(n)
 			// "Poste Italiane;DHL" is of Poste, "Poste Vaticane" and "La Poste" are not.
 			if posteRe.MatchString(n) && (!o || strings.Contains(n, "italia")) {
-				return OfPoste
+				return Ours
 			}
 			others = others || o
 		}
@@ -273,6 +284,10 @@ var Compared = map[string][]string{
 	Ufficio:  {"operator", "ref", "phone", "opening_hours"},
 	Cassetta: {"operator", "ref", "collection_times"},
 	Locker:   {"brand", "operator", "ref", "opening_hours"},
+	// The name, phone and hours in the list are those of the shop, or of the
+	// counter: not compared with the ones of the shop on OSM.
+	Ritiro: {"post_office", "post_office:brand", "post_office:parcel_pickup", "post_office:parcel_from", "post_office:parcel_to",
+		"brand", "phone", "opening_hours"},
 }
 
 var notDigit = regexp.MustCompile(`\D`)
@@ -288,19 +303,28 @@ func phoneDigits(s string) string {
 // CompareValue returns "same", "equiv" (same meaning, written differently),
 // "conflict", or "unknown" when OSM's value is too rich to be compared. skip
 // lists the weekdays whose hours are not to be trusted.
-func CompareValue(key, pv, ov, skip string) string {
+func CompareValue(net, key, pv, ov, skip string) string {
 	if strings.TrimSpace(pv) == strings.TrimSpace(ov) {
 		return "same"
 	}
 	switch key {
-	case "operator":
-		if Owner(Tags{"operator": ov}) == OfPoste {
+	case "operator", "brand", "post_office:brand":
+		if contains(Nets(Tags{"operator": ov}), net) {
 			return "equiv"
 		}
-	case "brand":
-		if Owner(Tags{"brand": ov}) == OfPoste {
+		if key == "post_office:brand" {
+			return "missing" // of other couriers: this one is to be added
+		}
+	case "post_office":
+		return "equiv" // some postal service, with another word
+	case "post_office:parcel_pickup", "post_office:parcel_from", "post_office:parcel_to":
+		switch { // "yes", or the list of the couriers
+		case ov == "no":
+			return "conflict"
+		case ov == "yes" || contains(Nets(Tags{"operator": ov}), net):
 			return "equiv"
 		}
+		return "missing"
 	case "ref":
 		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(pv) + `\b`).MatchString(ov) {
 			return "equiv"
@@ -333,8 +357,19 @@ func osmValue(osm Tags, key string) string {
 	if v := str(osm[key]); v != "" {
 		return v
 	}
-	if key == "phone" {
+	switch key {
+	case "phone":
 		return str(osm["contact:phone"])
+	case "ref": // the label of an Amazon locker, written elsewhere
+		for _, c := range Codes(OSMKind(osm), osm) {
+			if label, ok := strings.CutPrefix(c, "amz:"); ok {
+				return label
+			}
+		}
+	case "post_office:parcel_pickup":
+		return str(osm["parcel_pickup"])
+	case "post_office:parcel_from":
+		return str(osm["parcel_mail_in"])
 	}
 	return ""
 }
@@ -344,7 +379,7 @@ type Diff map[string][3]any
 
 // TagCheck compares the tags of a place with the OSM tags and returns the
 // status ("ok", "missing" or "conflict") and the differences.
-func TagCheck(kind string, poste, osm Tags) (string, Diff) {
+func TagCheck(kind, net string, poste, osm Tags) (string, Diff) {
 	diff := Diff{}
 	status := "ok"
 	for _, k := range Compared[kind] {
@@ -356,9 +391,12 @@ func TagCheck(kind string, poste, osm Tags) (string, Diff) {
 		st := "missing"
 		if v := osmValue(osm, k); v != "" {
 			ov = v
-			if st = CompareValue(k, pv, v, str(poste["@incerti"])); st == "same" {
+			if st = CompareValue(net, k, pv, v, str(poste["@incerti"])); st == "same" {
 				continue
 			}
+		}
+		if st == "missing" && kind == Locker && k == "opening_hours" && pv == "24/7" {
+			continue // the usual hours of a locker, not needed on OSM
 		}
 		diff[k] = [3]any{pv, ov, st}
 		if st == "conflict" || st == "missing" && status == "ok" {
@@ -373,6 +411,7 @@ type Cand struct {
 	ID     string
 	OSM    OSMKey
 	Kind   string
+	Host   bool // the shop of a pickup point, without its service on OSM
 	Dist   float64
 	Sim    *float64
 	Ref    bool
@@ -392,12 +431,15 @@ type Radii struct{ Near, Same, Match float64 }
 
 // ScorePair combines distance, similarity, owner and code into one score.
 func ScorePair(c Cand, r Radii) float64 {
+	if c.Host { // never before an object with the service
+		return pyval.Round(*c.Sim-1, 4)
+	}
 	s := 0.5 * 0.5
 	if c.Sim != nil {
 		s = 0.5 * *c.Sim
 	}
 	s += 0.5 * math.Max(0, 1-c.Dist/r.Match)
-	if c.Owner == OfPoste {
+	if c.Owner == Ours {
 		s += 0.05
 	}
 	if c.Ref {
@@ -412,7 +454,9 @@ func Classify(c Cand, r Radii) string {
 	switch {
 	case c.Ref:
 		return "ref"
-	case c.Owner == OfOthers, c.Kind == Locker && c.Owner != OfPoste && c.Dist > r.Near:
+	case c.Host:
+		return "host"
+	case c.Owner == OfOthers, c.Kind == Locker && c.Owner != Ours && c.Dist > r.Near, c.Kind == Ritiro && c.Owner != Ours:
 		return ""
 	case c.Approx:
 		if alike && c.Dist <= r.Match {
@@ -421,7 +465,7 @@ func Classify(c Cand, r Radii) string {
 	case c.Dist <= r.Near:
 		return "near"
 	case c.Kind != Ufficio && c.Dist <= r.Match,
-		(c.Owner == OfPoste || c.Sim == nil) && c.Dist <= r.Same,
+		(c.Owner == Ours || c.Sim == nil) && c.Dist <= r.Same,
 		alike && c.Dist <= r.Match:
 		return "probable"
 	}

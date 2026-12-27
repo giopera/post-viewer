@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Poste: quali uffici e cassette mancano su OSM</title>
-  <meta name="description" content="Mappa degli uffici postali, delle cassette e dei locker di Poste Italiane confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
+  <title>Poste e corrieri: cosa manca su OSM</title>
+  <meta name="description" content="Mappa di uffici postali, cassette, locker e punti di ritiro di Poste, InPost, Amazon, FedEx e Kipoint confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://poste.giope.re/">
   <meta property="og:site_name" content="giope.re">
   <meta property="og:locale" content="it_IT">
-  <meta property="og:title" content="Poste: quali uffici e cassette mancano su OSM">
-  <meta property="og:description" content="Mappa degli uffici postali, delle cassette e dei locker di Poste Italiane confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
+  <meta property="og:title" content="Poste e corrieri: cosa manca su OSM">
+  <meta property="og:description" content="Mappa di uffici postali, cassette, locker e punti di ritiro di Poste, InPost, Amazon, FedEx e Kipoint confrontati con OpenStreetMap: quali ci sono, quali mancano e quali tag sono da controllare.">
   <meta property="og:image" content="https://poste.giope.re/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Mappa dell'Italia con gli uffici postali e le cassette trovati e mancanti su OpenStreetMap">
+  <meta property="og:image:alt" content="Mappa dell'Italia con gli uffici, le cassette, i locker e i punti di ritiro trovati e mancanti su OpenStreetMap">
   <meta name="twitter:card" content="summary_large_image">
   <script>/* Tema scelto su un sito di giope.re, altrimenti quello del sistema (vedi ui.js). */
     document.documentElement.dataset.theme = (document.cookie.match(/(?:^|; )giope_theme=(light|dark)/) || [])[1]
@@ -34,12 +34,13 @@
         <div id="legend-compare"></div>
       </section>
       <div id="about">
-        <p>Gli uffici postali, le cassette e i locker sulla mappa di Poste Italiane confrontati con OpenStreetMap.
-          I cerchi sono uffici, i quadrati cassette, i rombi locker. I simboli sbiaditi hanno una posizione solo approssimativa.</p>
-        <p><b>Non copiare i dati di Poste su OpenStreetMap:</b> non hanno una licenza aperta. Usa la mappa per sapere dove andare a guardare:
-          codice e orari sono scritti sulla targhetta della cassetta e all'ingresso dell'ufficio.</p>
-        <p>Dati: <a href="https://www.poste.it/cerca/index.html">mappa di Poste Italiane</a>, anche tramite <a href="https://www.alltheplaces.xyz/">All The Places</a>;
-          © <a href="https://www.openstreetmap.org/copyright">contributori di OpenStreetMap</a> (ODbL). Questo sito non è di Poste Italiane.</p>
+        <p>Uffici postali, cassette, locker e punti di ritiro di Poste Italiane e dei corrieri confrontati con OpenStreetMap.
+          I cerchi sono uffici, i quadrati cassette, i rombi locker, le casette negozi e filiali dove si ritirano i pacchi. I simboli sbiaditi hanno una posizione solo approssimativa.</p>
+        <p><b>Non copiare questi dati su OpenStreetMap:</b> gli elenchi di Poste e dei corrieri non hanno una licenza aperta. Usa la mappa per sapere dove andare a guardare:
+          codice e orari sono scritti sulla cassetta, sul locker e all'ingresso.</p>
+        <p>BRT, GLS, DHL e UPS non permettono di leggere il loro elenco: i loro punti ci sono solo se sono già su OSM.</p>
+        <p>Dati: <a href="https://www.poste.it/cerca/index.html">mappa di Poste Italiane</a>, <a href="https://inpost.it/">InPost</a>, <a href="https://local.fedex.com/it-it">FedEx</a>, anche tramite <a href="https://www.alltheplaces.xyz/">All The Places</a>;
+          © <a href="https://www.openstreetmap.org/copyright">contributori di OpenStreetMap</a> (ODbL). Questo sito non è di Poste Italiane né dei corrieri.</p>
         <p><a id="dump" href="#">Ultima esportazione (.osm.pbf)</a> · <a href="https://github.com/giopera/post-viewer">Codice sorgente</a></p>
       </div>
     </div>

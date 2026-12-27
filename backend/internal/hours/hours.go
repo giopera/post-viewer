@@ -4,6 +4,7 @@
 package hours
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +14,17 @@ import (
 // Week has the hours of each day, Monday first: "08:20-13:35" or "12:00"
 // (several are sorted and joined by commas), "" when closed.
 type Week [7]string
+
+// Add puts one more opening on a day, given in minutes from midnight.
+func (w *Week) Add(day, start, end int) {
+	s := fmt.Sprintf("%02d:%02d-%02d:%02d", start/60, start%60, end/60, end%60)
+	if w[day] != "" {
+		v := append(strings.Split(w[day], ","), s)
+		sort.Strings(v)
+		s = strings.Join(v, ",")
+	}
+	w[day] = s
+}
 
 // Days are the names of the days in the OSM syntax.
 var Days = []string{"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}
@@ -131,6 +143,13 @@ func index(d string) int {
 // String writes the week in the OSM syntax ("Mo-Fr 08:20-13:35; Sa
 // 08:20-12:35"), "off" when it is always closed.
 func (w Week) String() string {
+	if s := w.days(); s != "Mo-Su 00:00-24:00" {
+		return s
+	}
+	return "24/7"
+}
+
+func (w Week) days() string {
 	var rules []string
 	done := [7]bool{}
 	for i := range w {

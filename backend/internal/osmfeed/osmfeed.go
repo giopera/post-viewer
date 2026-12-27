@@ -31,14 +31,15 @@ import (
 )
 
 // Filters: post offices, post boxes and parcel lockers, also with the old
-// tagging as vending machines.
+// tagging as vending machines; shops with a postal service and couriers.
 var Filters = []string{"nwr/amenity=post_office,post_box,parcel_locker",
+	"nwr/post_office", "nwr/post_office:brand", "nwr/post_office:parcel_pickup", "nwr/office=courier", "nwr/amenity=post_depot",
 	"nwr/vending=parcel_pickup,parcel_mail_in,parcel_pickup;parcel_mail_in,parcel_mail_in;parcel_pickup"}
 
 // Register creates (or confirms) the subscription with the updater's control
 // API. Idempotent.
 func Register(ctx context.Context, cfg *config.Config) (map[string]any, error) {
-	body, _ := json.Marshal(map[string]any{"filters": Filters, "description": "Post viewer: post offices, boxes and lockers compared with the map of Poste Italiane"})
+	body, _ := json.Marshal(map[string]any{"filters": Filters, "description": "Post viewer: post offices, boxes, lockers and pickup points compared with the lists of Poste Italiane and the couriers"})
 	u := strings.TrimRight(cfg.UpdaterURL, "/") + "/v1/subscriptions/" + cfg.OSMFeedName
 	req, err := http.NewRequestWithContext(ctx, "PUT", u, bytes.NewReader(body))
 	if err != nil {

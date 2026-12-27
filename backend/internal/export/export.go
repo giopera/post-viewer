@@ -156,7 +156,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (string, e
 		return "", err
 	}
 	rows, err := pool.Query(ctx, `SELECT id, match_type, ST_X(geom), ST_Y(geom), poste_id, poste_tags, osm_type::text, osm_id,
-			osm_version, ST_X(osm_geom), ST_Y(osm_geom), osm_tags, distance_m, score, tag_status, ambiguous, kind, approx
+			osm_version, ST_X(osm_geom), ST_Y(osm_geom), osm_tags, distance_m, score, tag_status, ambiguous, kind, net, approx
 		FROM result ORDER BY id`)
 	if err != nil {
 		return "", err
@@ -174,16 +174,20 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (string, e
 			olon, olat        *float64
 			dist, score       *float32
 			amb, approx       bool
-			kind              string
+			kind, net         string
 		)
 		if err := rows.Scan(&id, &mtype, &lon, &lat, &pref, &ptags, &ot, &oid, &over, &olon, &olat, &otags,
-			&dist, &score, &tstatus, &amb, &kind, &approx); err != nil {
+			&dist, &score, &tstatus, &amb, &kind, &net, &approx); err != nil {
 			return "", err
 		}
 		nid--
 		t := &tagList{}
 		t.set("amenity", map[string]string{conflate.Ufficio: "post_office", conflate.Cassetta: "post_box", conflate.Locker: "parcel_locker"}[kind])
+		if kind == conflate.Ritiro {
+			t.set("post_office", "post_partner")
+		}
 		t.set("match:kind", kind)
+		t.set("match:network", net)
 		t.set("match:type", mtype)
 		t.set("match:id", id)
 		if tstatus != nil && *tstatus != "" {
@@ -208,8 +212,10 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (string, e
 				v = fmt.Sprint(*over)
 			}
 			t.set("osm:version", v)
-			t.set("osm:lat", fmt.Sprintf("%.7f", *olat))
-			t.set("osm:lon", fmt.Sprintf("%.7f", *olon))
+			if olat != nil && olon != nil {
+				t.set("osm:lat", fmt.Sprintf("%.7f", *olat))
+				t.set("osm:lon", fmt.Sprintf("%.7f", *olon))
+			}
 		}
 		if dist != nil {
 			t.set("match:distance_m", fmt.Sprintf("%.1f", real32(*dist)))

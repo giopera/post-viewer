@@ -35,10 +35,11 @@ const Version = "0.1.0"
 var openapiJSON []byte
 
 var (
-	matchTypes  = []string{"ref", "near", "probable", "poste_only", "osm_only"}
+	matchTypes  = []string{"ref", "near", "probable", "host", "poste_only", "osm_only"}
 	tagStatuses = []string{"ok", "missing", "conflict"}
-	summaryKeys = []string{"name", "operator", "ref", "@nome", "@indirizzo", "@citta"}
-	kinds       = []string{"ufficio", "cassetta", "locker"}
+	summaryKeys = []string{"name", "operator", "ref", "@nome", "@indirizzo", "@citta", "brand", "post_office:brand"}
+	kinds       = []string{"ufficio", "cassetta", "locker", "ritiro"}
+	nets        = []string{"poste", "inpost", "amazon", "fedex", "kipoint", "altri"}
 )
 
 // Server serves the API.
@@ -291,7 +292,7 @@ func intParam(q map[string][]string, name string, def, lo, hi int) (int, error) 
 // ---- endpoints -------------------------------------------------------------
 
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, r, 200, map[string]any{"name": "Post viewer API (Poste Italiane compared with OpenStreetMap)", "version": Version, "docs": "/docs",
+	writeJSON(w, r, 200, map[string]any{"name": "Post viewer API (Poste Italiane and the couriers compared with OpenStreetMap)", "version": Version, "docs": "/docs",
 		"endpoints": []string{"/v1/places", "/v1/places/{id}", "/v1/unplaced", "/v1/stats", "/v1/status", "/v1/dumps/latest.osm.pbf"}})
 }
 
@@ -299,7 +300,7 @@ type stationsQuery struct {
 	minx, miny, maxx, maxy float64
 	types, tags            []string
 	ambiguous              *bool
-	kinds                  []string
+	kinds, nets            []string
 	name                   string
 	limit, grid            int
 	cluster                bool
@@ -370,6 +371,14 @@ func (s *Server) parseStations(r *http.Request) (*stationsQuery, int, string) {
 			}
 		}
 	}
+	if t := q.Get("nets"); t != "" {
+		p.nets = splitList(t)
+		for _, x := range p.nets {
+			if !contains(nets, x) {
+				return nil, 400, "nets must be among " + strings.Join(nets, ", ")
+			}
+		}
+	}
 	p.name = q.Get("name")
 	var err error
 	if p.limit, err = intParam(q, "limit", 4000, 1, 20000); err != nil {
@@ -404,6 +413,10 @@ func (p *stationsQuery) where(first int) (string, []any) {
 		sql += " AND kind = ANY(" + ph() + "::text[])"
 		args = append(args, p.kinds)
 	}
+	if len(p.nets) > 0 {
+		sql += " AND net = ANY(" + ph() + "::text[])"
+		args = append(args, p.nets)
+	}
 	if p.name != "" {
 		a, b := ph(), ph()
 		sql += " AND (poste_tags->>'@nome' ILIKE " + a + "::text OR osm_tags->>'name' ILIKE " + b + "::text)"
@@ -433,7 +446,7 @@ func (s *Server) stations(w http.ResponseWriter, r *http.Request) {
 		SELECT id, match_type, ST_X(geom), ST_Y(geom), poste_id, ST_X(poste_geom), ST_Y(poste_geom), poste_tags,
 		       osm_type::text, osm_id, ST_X(osm_geom), ST_Y(osm_geom), osm_tags, distance_m, score,
 		       (SELECT count(*) FROM jsonb_object_keys(COALESCE(diff, '{}'::jsonb))), tag_status, ambiguous,
-		       CASE WHEN ambiguous THEN candidates END, kind, approx
+		       CASE WHEN ambiguous THEN candidates END, kind, net, approx
 		FROM result WHERE `+where+` LIMIT `+strconv.Itoa(p.limit+1), args...)
 	if err != nil {
 		fail(w, r, err)
@@ -449,13 +462,13 @@ func (s *Server) stations(w http.ResponseWriter, r *http.Request) {
 		dist, score         *float32
 		ndiff               int64
 		amb, approx         bool
-		kind                string
+		kind, net           string
 	}
 	var recs []rec
 	for rows.Next() {
 		var c rec
 		if err := rows.Scan(&c.id, &c.mtype, &c.x, &c.y, &c.pref, &c.px, &c.py, &c.ptags, &c.ot, &c.oid, &c.ox, &c.oy,
-			&c.otags, &c.dist, &c.score, &c.ndiff, &c.tstatus, &c.amb, &c.cands, &c.kind, &c.approx); err != nil {
+			&c.otags, &c.dist, &c.score, &c.ndiff, &c.tstatus, &c.amb, &c.cands, &c.kind, &c.net, &c.approx); err != nil {
 			rows.Close()
 			fail(w, r, err)
 			return
@@ -478,7 +491,7 @@ func (s *Server) stations(w http.ResponseWriter, r *http.Request) {
 				SELECT ST_Centroid(ST_Collect(geom)) AS c, sum(k)::int AS n,
 				       jsonb_object_agg(combo, k) AS counts
 				FROM (SELECT ST_SnapToGrid(geom, $1::float8) AS cellg,
-				             match_type || '|' || COALESCE(tag_status, '') || '|' || (CASE WHEN ambiguous THEN 1 ELSE 0 END) || '|' || kind AS combo,
+				             match_type || '|' || COALESCE(tag_status, '') || '|' || (CASE WHEN ambiguous THEN 1 ELSE 0 END) || '|' || kind || '|' || net AS combo,
 				             count(*) AS k, ST_Collect(geom) AS geom
 				      FROM result WHERE `+cwhere+` GROUP BY 1, 2) s
 				GROUP BY cellg) t`, append([]any{cell}, cargs...)...)
@@ -563,7 +576,7 @@ func (s *Server) stations(w http.ResponseWriter, r *http.Request) {
 			"geometry": map[string]any{"type": "Point", "coordinates": []float64{c.x, c.y}},
 			"properties": map[string]any{
 				"id": c.id, "match_type": c.mtype, "tag_status": c.tstatus, "ambiguous": c.amb,
-				"kind": c.kind, "approx": c.approx,
+				"kind": c.kind, "net": c.net, "approx": c.approx,
 				"distance_m": f32(c.dist), "score": f32(c.score), "diff_count": c.ndiff,
 				"candidates": cands, "poste": mim, "osm": osm,
 			},
@@ -600,7 +613,7 @@ func (s *Server) station(w http.ResponseWriter, r *http.Request) {
 		px, py, ox, oy            *float64
 		ptags, otags, diff, cands []byte
 		note                      []byte
-		kind                      string
+		kind, net                 string
 		approx                    bool
 		oid                       *int64
 		over                      *int32
@@ -612,10 +625,10 @@ func (s *Server) station(w http.ResponseWriter, r *http.Request) {
 		SELECT r.id, r.match_type, ST_X(r.geom), ST_Y(r.geom), r.poste_id, ST_X(r.poste_geom), ST_Y(r.poste_geom),
 		       COALESCE(p.tags, r.poste_tags), r.osm_type::text, r.osm_id, r.osm_version, ST_X(r.osm_geom), ST_Y(r.osm_geom), r.osm_tags,
 		       r.distance_m, r.score, r.diff, r.candidates, p.first_seen, p.last_seen,
-		       r.tag_status, r.ambiguous, r.kind, r.approx, r.note
+		       r.tag_status, r.ambiguous, r.kind, r.net, r.approx, r.note
 		FROM result r LEFT JOIN poste_point p ON p.id = r.poste_id WHERE r.id = $1`, r.PathValue("id")).
 		Scan(&id, &mtype, &x, &y, &pref, &px, &py, &ptags, &ot, &oid, &over, &ox, &oy, &otags, &dist, &score, &diff,
-			&cands, &firstSeen, &lastSeen, &tstatus, &amb, &kind, &approx, &note)
+			&cands, &firstSeen, &lastSeen, &tstatus, &amb, &kind, &net, &approx, &note)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.Header().Del("ETag")
 		w.Header().Del("Cache-Control")
@@ -639,7 +652,7 @@ func (s *Server) station(w http.ResponseWriter, r *http.Request) {
 		"type": "Feature", "id": id, "geometry": map[string]any{"type": "Point", "coordinates": []float64{x, y}},
 		"properties": map[string]any{
 			"id": id, "match_type": mtype, "tag_status": tstatus, "ambiguous": amb, "distance_m": f32(dist),
-			"score": f32(score), "diff": rawJSON(diff), "kind": kind, "approx": approx, "note": rawJSON(note),
+			"score": f32(score), "diff": rawJSON(diff), "kind": kind, "net": net, "approx": approx, "note": rawJSON(note),
 			"candidates": rawJSON(cands), "poste": mim, "osm": osm,
 		},
 	})
@@ -704,7 +717,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		combos, err := countMap(`SELECT match_type || '|' || COALESCE(tag_status, '') || '|' || (CASE WHEN ambiguous THEN 1 ELSE 0 END) || '|' || kind,
+		combos, err := countMap(`SELECT match_type || '|' || COALESCE(tag_status, '') || '|' || (CASE WHEN ambiguous THEN 1 ELSE 0 END) || '|' || kind || '|' || net,
 			count(*) FROM result GROUP BY 1`)
 		if err != nil {
 			fail(w, r, err)
@@ -753,18 +766,18 @@ func (s *Server) unplaced(w http.ResponseWriter, r *http.Request) {
 	if cached(w, r, gen) {
 		return
 	}
-	rows, err := s.pool.Query(ctx, `SELECT p.id, p.kind, p.tags FROM poste_point p
+	rows, err := s.pool.Query(ctx, `SELECT p.id, p.kind, p.net, p.tags FROM poste_point p
 		WHERE p.geom IS NULL AND NOT EXISTS (SELECT 1 FROM result r WHERE r.poste_id = p.id)
-		ORDER BY p.kind, p.tags->>'@citta', p.id`)
+		ORDER BY p.kind, p.net, p.tags->>'@citta', p.id`)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	out := []any{}
-	var ref, kind string
+	var ref, kind, net string
 	var tags []byte
-	if _, err := pgx.ForEachRow(rows, []any{&ref, &kind, &tags}, func() error {
-		out = append(out, map[string]any{"id": ref, "kind": kind, "tags": rawJSON(append([]byte(nil), tags...))})
+	if _, err := pgx.ForEachRow(rows, []any{&ref, &kind, &net, &tags}, func() error {
+		out = append(out, map[string]any{"id": ref, "kind": kind, "net": net, "tags": rawJSON(append([]byte(nil), tags...))})
 		return nil
 	}); err != nil {
 		fail(w, r, err)
@@ -818,12 +831,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	osm := obj("osm")
 	errs := map[string]json.RawMessage{}
 	warnings := []json.RawMessage{}
+	lists := map[string]json.RawMessage{}
 	for _, k := range keys {
 		if strings.HasPrefix(k, "error.") {
 			errs[k[6:]] = kv[k]
 		}
 		if strings.HasSuffix(k, ".warning") {
 			warnings = append(warnings, kv[k])
+		} else if strings.HasPrefix(k, "list.") {
+			lists[k[5:]] = kv[k]
 		}
 	}
 	// OSM data the comparison reflects: everything replicated so far, unless
@@ -837,7 +853,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, 200, map[string]any{
 		"version": Version,
 		"ok":      len(errs) == 0 && present("conflation") && osm["feed_status"] == "ready",
-		"poste":   map[string]any{"ufficio": val("poste.ufficio"), "cassetta": val("poste.cassetta"), "locker": val("poste.locker"), "reading": val("crawl")},
+		"lists":   lists,
+		"reading": val("crawl"),
 		"osm": map[string]any{"data_timestamp": osm["timestamp"], "granularity": osm["granularity"],
 			"sequence": osm["sequence"], "bootstrap_at": osm["bootstrap_at"],
 			"feed": osm["feed"], "feed_status": osm["feed_status"]},

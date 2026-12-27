@@ -1,6 +1,8 @@
-// Package poste reads the post offices, post boxes and parcel lockers of
-// Poste Italiane: from the API behind the map of poste.it (crawl.go) or, as a
-// first start and a fallback, from All The Places (atp.go).
+// Package poste reads the lists of places. Post offices, post boxes, lockers
+// and pickup points of Poste Italiane come from the API behind the map of
+// poste.it (crawl.go) or, as a first start and a fallback, from All The Places
+// (atp.go). Those of the couriers come from their own sites (inpost.go,
+// fedex.go) or from All The Places (Amazon and Kipoint).
 package poste
 
 import (
@@ -16,10 +18,10 @@ import (
 	"github.com/giopera/post-viewer/backend/internal/hours"
 )
 
-// Place is one office, box or locker, with its tags in the OSM vocabulary.
+// Place is one office, box, locker or pickup point, with its tags in the OSM vocabulary.
 // Keys starting with "@" are not OSM tags (address, name on Poste's map...).
 type Place struct {
-	ID, Kind string
+	ID, Kind string // the network is the one of the source
 	HasGeom  bool
 	Approx   bool // the position is shared with places at other addresses
 	Lon, Lat float64
@@ -28,17 +30,43 @@ type Place struct {
 
 // Source describes how each kind is asked for and identified.
 type Source struct {
-	Kind, Prefix string
-	Type         string // tipoPunto of the API
-	Spider       string // All The Places, "" if it has none
+	Key       string // name of the list, unique
+	Kind, Net string // together they are unique too
+	Prefix    string
+	Type      string // tipoPunto of the API of Poste, "" for the couriers
+	Spider    string // All The Places, "" if it has none
 }
 
-// Sources are the kinds of place, in the order they are read.
+// State is the key of the state of the list in kv_state.
+func (s Source) State() string { return "list." + s.Key }
+
+// Sources are the lists. Those of Poste are read in this order.
 var Sources = []Source{
-	{conflate.Ufficio, "uff:", "UfficioPostale", "poste_italiane_it"},
-	{conflate.Locker, "loc:", "PuntoPosteLocker", ""},
-	{conflate.Cassetta, "cas:", "CassettaPostale", "poste_italiane_postboxes_it"},
+	{"ufficio", conflate.Ufficio, conflate.Poste, "uff:", "UfficioPostale", "poste_italiane_it"},
+	{"locker", conflate.Locker, conflate.Poste, "loc:", "PuntoPosteLocker", ""},
+	{"puntoposte", conflate.Ritiro, conflate.Poste, "lis:", "PuntoPosteLis", ""},
+	{"cassetta", conflate.Cassetta, conflate.Poste, "cas:", "CassettaPostale", "poste_italiane_postboxes_it"},
+	{"amazon", conflate.Locker, conflate.Amazon, "amz:", "", "amazon_locker_it"},
+	{"kipoint", conflate.Ritiro, conflate.Kipoint, "kip:", "", "kipoint_it"},
+	inpostLockers, inpostShops, fedexShops,
 }
+
+// posteSources are the lists on the map of Poste.
+func posteSources() []Source {
+	var out []Source
+	for _, s := range Sources {
+		if s.Type != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+var (
+	inpostLockers = Source{"inpost_locker", conflate.Locker, conflate.InPost, "inp:", "", ""}
+	inpostShops   = Source{"inpost_ritiro", conflate.Ritiro, conflate.InPost, "inp:", "", ""}
+	fedexShops    = Source{"fedex", conflate.Ritiro, conflate.FedEx, "fdx:", "", ""}
+)
 
 // flex is a JSON string or number, kept as text ("" for null).
 type flex string
@@ -92,10 +120,40 @@ func set(t conflate.Tags, k, v string) {
 	}
 }
 
-// baseTags are the tags every place of a kind has.
-func baseTags(kind string) conflate.Tags {
+// partnerTags are the tags of a shop where parcels are handed over.
+func partnerTags(brand, wikidata string, in, out bool) conflate.Tags {
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return ""
+	}
+	t := conflate.Tags{"post_office": "post_partner", "post_office:brand": brand}
+	set(t, "post_office:brand:wikidata", wikidata)
+	set(t, "post_office:parcel_from", yes(in))
+	set(t, "post_office:parcel_to", yes(out))
+	set(t, "post_office:parcel_pickup", yes(out))
+	return t
+}
+
+// baseTags are the tags every place of a list has.
+func baseTags(src Source) conflate.Tags {
+	switch src.Net {
+	case conflate.Amazon:
+		return conflate.Tags{"amenity": "parcel_locker", "brand": "Amazon Locker", "brand:wikidata": "Q16974764", "parcel_pickup": "yes"}
+	case conflate.InPost:
+		if src.Kind == conflate.Locker {
+			return conflate.Tags{"amenity": "parcel_locker", "brand": "InPost", "brand:wikidata": "Q3182097", "parcel_pickup": "yes", "parcel_mail_in": "yes"}
+		}
+		return partnerTags("InPost", "Q3182097", true, true)
+	case conflate.Kipoint:
+		return conflate.Tags{"office": "courier", "brand": "Kipoint", "brand:wikidata": "Q115309531"}
+	}
+	if src.Kind == conflate.Ritiro {
+		return partnerTags("Punto Poste", "", true, true)
+	}
 	t := conflate.Tags{"operator": "Poste Italiane", "operator:wikidata": "Q495026"}
-	switch kind {
+	switch src.Kind {
 	case conflate.Ufficio:
 		t["amenity"] = "post_office"
 	case conflate.Cassetta:
@@ -128,7 +186,7 @@ func ParsePoint(raw []byte, src Source, day time.Time) (Place, error) {
 	if ref == "" {
 		return Place{}, fmt.Errorf("%s without a code", src.Type)
 	}
-	pl := Place{ID: src.Prefix + ref, Kind: src.Kind, Tags: baseTags(src.Kind)}
+	pl := Place{ID: src.Prefix + ref, Kind: src.Kind, Tags: baseTags(src)}
 	pl.Lon, pl.Lat, pl.HasGeom = position(string(p.Lat), string(p.Lon))
 	t := pl.Tags
 	t["ref"] = ref

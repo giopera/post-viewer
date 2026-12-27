@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/giopera/post-viewer/backend/internal/config"
+	"github.com/giopera/post-viewer/backend/internal/conflate"
 	"github.com/giopera/post-viewer/backend/internal/hours"
 	"github.com/giopera/post-viewer/backend/internal/netx"
 )
@@ -95,7 +96,7 @@ func ParseATP(b []byte, src Source) ([]Place, time.Time, error) {
 		if ref == "" {
 			continue
 		}
-		p := Place{ID: src.Prefix + ref, Kind: src.Kind, Tags: baseTags(src.Kind)}
+		p := Place{ID: src.Prefix + ref, Kind: src.Kind, Tags: baseTags(src)}
 		if f.Geometry != nil && len(f.Geometry.Coordinates) == 2 {
 			c := f.Geometry.Coordinates
 			p.Lon, p.Lat, p.HasGeom = position(strconv.FormatFloat(c[1], 'f', -1, 64), strconv.FormatFloat(c[0], 'f', -1, 64))
@@ -110,9 +111,21 @@ func ParseATP(b []byte, src Source) ([]Place, time.Time, error) {
 		set(t, "phone", Phone(s("phone")))
 		set(t, "collection_times", s("collection_times"))
 		set(t, "atm", s("atm"))
+		set(t, "website", s("website"))
 		set(t, "internet_access", s("internet_access"))
+		uncertain := ""
+		if src.Net == conflate.Poste { // the hours of one week
+			uncertain = hours.UncertainDays(at)
+		}
 		if w, ok := hours.Opening(s("opening_hours")); ok {
-			setHours(t, w, hours.UncertainDays(at))
+			setHours(t, w, uncertain)
+		}
+		if src.Net == conflate.Amazon { // known by the word on its label
+			_, label, _ := strings.Cut(s("name"), " - ")
+			if label = strings.TrimSpace(label); label == "" {
+				continue
+			}
+			t["@codice"], t["ref"] = ref, label
 		}
 		out = append(out, p)
 	}

@@ -150,6 +150,20 @@ func (w *Worker) Step(ctx context.Context) error {
 		}
 	}
 
+	// The couriers, then the shops of their pickup points.
+	due, err = w.due(ctx, "couriers.checked_at", cfg.ATPCheckInterval)
+	if err != nil {
+		return err
+	}
+	if due && w.runJob(ctx, "couriers", func() error { return poste.Couriers(ctx, cfg, w.pool) }) {
+		if err := db.SetState(ctx, w.pool, "couriers.checked_at", pyval.Epoch()); err != nil {
+			return err
+		}
+	}
+	if feedStatus == "ready" { // so the updater has its extract
+		w.runJob(ctx, "hosts", func() error { _, err := conflate.FindHosts(ctx, cfg, w.pool); return err })
+	}
+
 	var dirty any
 	isDirty, err := db.GetState(ctx, w.pool, "conflation.dirty", &dirty)
 	if err != nil {

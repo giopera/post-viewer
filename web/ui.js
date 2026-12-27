@@ -15,7 +15,7 @@ window.UI = (function () {
     ["lights", "Lampioni", "Lampioni e strade illuminate", "#f5c542", "#1d1a0c", '<path d="M7 21V7a4 4 0 0 1 8 0v1M4 21h6M11 11a4 4 0 0 1 8 0zM15 14.5v2M11.5 14l-1 1.600M18.5 14l1 1.600"/>'],
     ["museums", "Musei", "Quali musei mancano su OSM", "#7e3a93", "#fff", '<path d="M3 9.500 12 4l9 5.500zM4 20.500h16M6 10v7.500M10 10v7.500M14 10v7.500M18 10v7.500"/>'],
     ["pharmacies", "Farmacie", "Quali farmacie mancano su OSM", "#0f766e", "#fff", '<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>'],
-    ["poste", "Poste", "Quali uffici mancano su OSM", "#4338ca", "#fff", '<path d="M3 6h18v12.500H3zM3.500 6.500 12 13l8.500-6.500"/>'],
+    ["poste", "Poste", "Posta e pacchi: cosa manca su OSM", "#4338ca", "#fff", '<path d="M3 6h18v12.500H3zM3.500 6.500 12 13l8.500-6.500"/>'],
     ["natura", "Natura 2000", "Quali siti protetti mancano su OSM", "#4d7c0f", "#fff", '<path d="M5 19C3.500 10 9 4.500 20 4c.5 11-5 16.500-13 14.500M4 21c2-5 5-8.500 10-11"/>', true],
     ["transit", "Trasporti", "Linee, fermate e orari", "#be185d", "#fff", '<path d="M6 3.500h12a2 2 0 0 1 2 2V17H4V5.500a2 2 0 0 1 2-2zM4 11.500h16M7 17v3M17 17v3M7.500 14.250h.1M16.500 14.250h.1"/>'],
   ];

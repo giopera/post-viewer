@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Post viewer API",
-    "version": "0.1.0",
-    "description": "Comparison of the post offices, post boxes and parcel lockers of Poste Italiane (map of poste.it) with OpenStreetMap (ODbL). Not an official service of Poste Italiane."
+    "version": "0.2.0",
+    "description": "Comparison of the post offices, post boxes, parcel lockers and pickup points of Poste Italiane, InPost, Amazon, FedEx and Kipoint with OpenStreetMap (ODbL). In every record `poste` is the place in the list of its network (`net`), whichever it is. Not an official service of these companies."
   },
   "paths": {
     "/v1/places": {
@@ -23,7 +23,7 @@
             "name": "types",
             "in": "query",
             "required": false,
-            "description": "comma-separated match types: ref, near, probable, poste_only, osm_only",
+            "description": "comma-separated match types: ref, near, probable, host (the shop is on OSM without the service), poste_only, osm_only",
             "schema": {
               "type": "string"
             }
@@ -41,7 +41,16 @@
             "name": "kinds",
             "in": "query",
             "required": false,
-            "description": "comma-separated: ufficio, cassetta, locker",
+            "description": "comma-separated: ufficio, cassetta, locker, ritiro (shops and branches that hand over parcels)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nets",
+            "in": "query",
+            "required": false,
+            "description": "comma-separated networks: poste, inpost, amazon, fedex, kipoint, altri (other couriers, only from OSM)",
             "schema": {
               "type": "string"
             }
@@ -59,7 +68,7 @@
             "name": "name",
             "in": "query",
             "required": false,
-            "description": "substring of the name on Poste's map or on OSM",
+            "description": "substring of the name in the list or on OSM",
             "schema": {
               "type": "string"
             }
@@ -98,7 +107,7 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "uff:42002, cas:L8580012, loc:<code> or osm:n123",
+            "description": "uff:42002, cas:L8580012, inp:ITRMA17320 or osm:n123",
             "schema": {
               "type": "string"
             }
@@ -154,7 +163,7 @@
         "summary": "Places without coordinates in Poste's data and not found on OSM",
         "responses": {
           "200": {
-            "description": "{total, rows: [{id, kind, tags}]}"
+            "description": "{total, rows: [{id, kind, net, tags}]}"
           }
         }
       }

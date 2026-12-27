@@ -20,6 +20,7 @@ import (
 
 type posteRow struct {
 	kind     string
+	net      string
 	hasGeom  bool
 	approx   bool
 	lon, lat float64
@@ -31,7 +32,28 @@ type osmRow struct {
 	lon, lat float64
 	tags     Tags
 	kind     string
-	owner    int
+	owner    int      // offices and boxes: against Poste
+	nets     []string // lockers and pickup points: whose they are
+	noPos    bool     // a shop found by /v1/nearby, that gives no position
+}
+
+// ownerFor tells whether an object belongs to a network.
+func (o osmRow) ownerFor(net string) int {
+	switch {
+	case o.kind == Ufficio || o.kind == Cassetta:
+		return o.owner
+	case contains(o.nets, net):
+		return Ours
+	case len(o.nets) == 0:
+		return Unknown
+	}
+	return OfOthers
+}
+
+// use is an OSM object taken for a network: a shop can work for several.
+type use struct {
+	k   OSMKey
+	net string
 }
 
 // haversine gives the distance in metres between two points.
@@ -59,21 +81,21 @@ func (f pyFloat) MarshalJSON() ([]byte, error) { return []byte(pyval.FormatFloat
 
 // candJSON is one alternative OSM object, as stored in result.candidates.
 type candJSON struct {
-	OSMType   string  `json:"osm_type"`
-	OSMID     int64   `json:"osm_id"`
-	Lon       pyFloat `json:"lon"`
-	Lat       pyFloat `json:"lat"`
-	Name      any     `json:"name"`
-	DistanceM pyFloat `json:"distance_m"`
-	Score     pyFloat `json:"score"`
-	Taken     *bool   `json:"taken,omitempty"`
+	OSMType   string   `json:"osm_type"`
+	OSMID     int64    `json:"osm_id"`
+	Lon       *pyFloat `json:"lon,omitempty"`
+	Lat       *pyFloat `json:"lat,omitempty"`
+	Name      any      `json:"name"`
+	DistanceM pyFloat  `json:"distance_m"`
+	Score     pyFloat  `json:"score"`
+	Taken     *bool    `json:"taken,omitempty"`
 }
 
 type outRow struct {
 	id, mtype   string
 	tagStatus   *string
 	ambiguous   bool
-	kind        string
+	kind, net   string
 	approx      bool
 	note        map[string]any
 	lon, lat    float64
@@ -117,7 +139,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 	osmTS := osmState["timestamp"] // OSM data this run reflects
 
 	places := map[string]posteRow{}
-	rows, err := pool.Query(ctx, `SELECT id, kind, geom IS NOT NULL, approx, COALESCE(ST_X(geom), 0), COALESCE(ST_Y(geom), 0), tags
+	rows, err := pool.Query(ctx, `SELECT id, kind, net, geom IS NOT NULL, approx, COALESCE(ST_X(geom), 0), COALESCE(ST_Y(geom), 0), tags
 		FROM poste_point ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -127,7 +149,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		var id string
 		var r posteRow
 		var raw []byte
-		if err := rows.Scan(&id, &r.kind, &r.hasGeom, &r.approx, &r.lon, &r.lat, &raw); err != nil {
+		if err := rows.Scan(&id, &r.kind, &r.net, &r.hasGeom, &r.approx, &r.lon, &r.lat, &raw); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -146,6 +168,12 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 	var osmOrder []OSMKey
 	grid := map[cell][]OSMKey{}
 	byCode := map[string][]OSMKey{} // code in ref on OSM -> objects
+	codes := map[string]string{}    // place -> its code
+	listed := map[string]bool{}
+	for id, p := range places {
+		codes[id] = PlaceCode(id, p.net, p.tags)
+		listed[codes[id]] = true
+	}
 	rows, err = pool.Query(ctx, "SELECT osm_type::text, osm_id, version, ST_X(geom), ST_Y(geom), tags FROM osm_station ORDER BY osm_type, osm_id")
 	if err != nil {
 		return nil, err
@@ -165,7 +193,11 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		if r.kind = OSMKind(r.tags); r.kind == "" {
 			continue
 		}
-		r.owner = Owner(r.tags)
+		if r.kind == Locker || r.kind == Ritiro {
+			r.nets = Nets(r.tags)
+		} else {
+			r.owner = Owner(r.tags)
+		}
 		osm[k] = r
 		osmOrder = append(osmOrder, k)
 		g := cellOf(r.lon, r.lat)
@@ -182,13 +214,18 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		Ufficio:  {cfg.OfficeNearM, cfg.OfficeSameM, cfg.OfficeMatchM},
 		Cassetta: {cfg.BoxNearM, cfg.BoxMatchM, cfg.BoxMatchM},
 		Locker:   {cfg.LockerNearM, cfg.LockerMatchM, cfg.LockerMatchM},
+		Ritiro:   {cfg.PickupNearM, cfg.PickupMatchM, cfg.PickupMatchM},
+	}
+	hosts, err := loadHosts(ctx, pool)
+	if err != nil {
+		return nil, err
 	}
 	// The objects carrying the code of a place nearby belong to it. A code of a
 	// place far away is a mistake on OSM: the position decides.
 	owned := map[OSMKey]string{}
 	for _, id := range order {
 		p := places[id]
-		for _, k := range byCode[id] {
+		for _, k := range byCode[codes[id]] {
 			if !p.hasGeom || haversine(p.lon, p.lat, osm[k].lon, osm[k].lat) <= cfg.RefRadiusM {
 				owned[k] = id
 			}
@@ -206,13 +243,15 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 			if p.hasGeom {
 				d = haversine(p.lon, p.lat, o.lon, o.lat)
 			}
-			c := &Cand{ID: id, OSM: k, Kind: p.kind, Dist: d, Sim: Similarity(p.tags, o.tags), Ref: code,
-				Approx: p.approx || !p.hasGeom, Owner: o.owner}
+			c := &Cand{ID: id, OSM: k, Kind: p.kind, Dist: d, Ref: code, Approx: p.approx || !p.hasGeom, Owner: o.ownerFor(p.net)}
+			if p.net == Poste || p.kind == Ritiro { // the lockers of the couriers have the name of the network
+				c.Sim = Similarity(p.tags, o.tags)
+			}
 			c.Score = ScorePair(*c, r)
 			byPlace[id] = append(byPlace[id], c)
 			all = append(all, c)
 		}
-		for _, k := range byCode[id] {
+		for _, k := range byCode[codes[id]] {
 			if owned[k] == id {
 				add(k, true)
 			}
@@ -220,12 +259,39 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		if !p.hasGeom {
 			continue
 		}
+		// A pickup point can be in a shop that OSM has without the service.
+		host := func(k OSMKey, dist, score float64) {
+			c := &Cand{ID: id, OSM: k, Kind: p.kind, Host: true, Dist: dist, Sim: &score}
+			c.Score = ScorePair(*c, r)
+			byPlace[id] = append(byPlace[id], c)
+			all = append(all, c)
+		}
+		inShop := p.kind == Ritiro && str(p.tags["post_office"]) != ""
+		for _, h := range hosts[id] {
+			k := OSMKey{h.Type, h.ID}
+			if o, ok := osm[k]; ok && !o.noPos {
+				continue // in the feed, with fresher tags: below
+			}
+			osm[k] = osmRow{tags: h.Tags, kind: Ritiro, noPos: true}
+			host(k, h.Dist, h.Score)
+		}
 		g := cellOf(p.lon, p.lat)
 		for dx := int32(-1); dx <= 1; dx++ {
 			for dy := int32(-1); dy <= 1; dy++ {
 				for _, k := range grid[cell{g.x + dx, g.y + dy}] {
 					o := osm[k]
-					if o.kind == p.kind && o.owner != OfOthers && owned[k] == "" && haversine(p.lon, p.lat, o.lon, o.lat) <= r.Match {
+					d := haversine(p.lon, p.lat, o.lon, o.lat)
+					if d > r.Match {
+						continue
+					}
+					owner := o.ownerFor(p.net)
+					if inShop && owner != Ours && (o.kind == Ritiro || o.kind == Ufficio && o.owner == OfOthers) {
+						if s := HostScore(p.tags, o.tags, d, r.Match, false); s > 0 {
+							host(k, d, s)
+						}
+						continue
+					}
+					if o.kind == p.kind && owner != OfOthers && (owned[k] == "" || places[owned[k]].net != p.net) {
 						add(k, false)
 					}
 				}
@@ -244,7 +310,8 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		return all[i].ID < all[j].ID // the same every run
 	})
 	usedPlace := map[string]bool{}
-	usedOSM := map[OSMKey]bool{}
+	usedOSM := map[use]bool{}
+	usedAny := map[OSMKey]bool{}
 	type matched struct {
 		mtype  string
 		c      *Cand
@@ -252,7 +319,8 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 	}
 	var matches []matched
 	for _, c := range all {
-		if usedPlace[c.ID] || usedOSM[c.OSM] {
+		net := places[c.ID].net
+		if usedPlace[c.ID] || usedOSM[use{c.OSM, net}] {
 			continue
 		}
 		mtype := Classify(*c, radii[c.Kind])
@@ -262,13 +330,14 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		var close []*Cand
 		if mtype == "near" || mtype == "probable" {
 			for _, o := range byPlace[c.ID] {
-				if o != c && !usedOSM[o.OSM] && math.Abs(o.Score-c.Score) < 0.02 && Classify(*o, radii[o.Kind]) != "" {
+				if o != c && !usedOSM[use{o.OSM, net}] && math.Abs(o.Score-c.Score) < 0.02 && Classify(*o, radii[o.Kind]) != "" {
 					close = append(close, o)
 				}
 			}
 		}
 		usedPlace[c.ID] = true
-		usedOSM[c.OSM] = true
+		usedOSM[use{c.OSM, net}] = true
+		usedAny[c.OSM] = true
 		matches = append(matches, matched{mtype, c, close})
 	}
 
@@ -282,10 +351,10 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 	counts := map[string]int{}
 	tagCounts := map[string]int{}
 	kindCounts := map[string]int{}
-	combos := map[string]int{} // "match|tags|ambiguous|kind", as in the clusters
-	placeKinds := map[string]int{}
+	combos := map[string]int{} // "match|tags|ambiguous|kind|net", as in the clusters
+	lists := map[string]int{}  // "kind|net" -> places
 	for _, p := range places {
-		placeKinds[p.kind]++
+		lists[p.kind+"|"+p.net]++
 	}
 	nAmbiguous, nApprox := 0, 0
 	var out []outRow
@@ -296,13 +365,18 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		if v, ok := r.tags["name"]; ok {
 			br = v
 		}
-		return candJSON{OSMType: o.OSM.Type, OSMID: o.OSM.ID, Lon: pyFloat(r.lon), Lat: pyFloat(r.lat),
+		c := candJSON{OSMType: o.OSM.Type, OSMID: o.OSM.ID,
 			Name: br, DistanceM: pyFloat(pyval.Round(o.Dist, 1)), Score: pyFloat(o.Score), Taken: taken}
+		if !r.noPos {
+			lon, lat := pyFloat(r.lon), pyFloat(r.lat)
+			c.Lon, c.Lat = &lon, &lat
+		}
+		return c
 	}
 	add := func(r outRow) {
 		if r.posteID != nil {
 			p := places[*r.posteID]
-			r.kind, r.approx = p.kind, p.approx || !p.hasGeom
+			r.kind, r.net, r.approx = p.kind, p.net, p.approx || !p.hasGeom
 			// An approximate position is not worth an arrow to the OSM object.
 			if !r.approx || r.okey == nil {
 				r.plon, r.plat = &p.lon, &p.lat
@@ -310,12 +384,15 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		}
 		if r.okey != nil {
 			o := osm[*r.okey]
-			r.version, r.olon, r.olat, r.otags = o.version, &o.lon, &o.lat, o.tags
+			r.version, r.otags = o.version, o.tags
+			if !o.noPos {
+				r.olon, r.olat = &o.lon, &o.lat
+			}
 			if r.posteID == nil {
 				r.kind = o.kind
 			}
 			if r.ptags != nil {
-				st, diff := TagCheck(r.kind, r.ptags, o.tags)
+				st, diff := TagCheck(r.kind, r.net, r.ptags, o.tags)
 				r.tagStatus, r.diff = &st, diff
 				tagCounts[st]++
 			}
@@ -335,7 +412,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		if r.ambiguous {
 			amb = 1
 		}
-		combos[fmt.Sprintf("%s|%s|%d|%s", r.mtype, ts, amb, r.kind)]++
+		combos[fmt.Sprintf("%s|%s|%d|%s|%s", r.mtype, ts, amb, r.kind, r.net)]++
 		out = append(out, r)
 	}
 	ptr := func(f float64) *float64 { return &f }
@@ -354,7 +431,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		}
 		ref, key := c.ID, c.OSM
 		lon, lat, dist := p.lon, p.lat, ptr(pyval.Round(c.Dist, 1))
-		if p.approx || !p.hasGeom { // shown where OSM has it
+		if (p.approx || !p.hasGeom) && !osm[key].noPos { // shown where OSM has it
 			lon, lat, dist = osm[key].lon, osm[key].lat, nil
 		}
 		add(outRow{id: ref, mtype: m.mtype, lon: lon, lat: lat, posteID: &ref, ptags: p.tags, okey: &key,
@@ -378,7 +455,7 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		}
 		var cands []candJSON
 		for _, o := range near {
-			taken := usedOSM[o.OSM]
+			taken := usedOSM[use{o.OSM, p.net}]
 			cands = append(cands, candOf(o, &taken))
 		}
 		ref := ref
@@ -387,17 +464,25 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 	refOwner := map[string]OSMKey{}
 	for _, m := range matches {
 		if m.c.Ref {
-			refOwner[m.c.ID] = m.c.OSM
+			refOwner[codes[m.c.ID]] = m.c.OSM
 		}
 	}
 	notes := map[string]int{}
 	for _, k := range osmOrder {
-		if usedOSM[k] {
+		if usedAny[k] {
 			continue
 		}
 		o := osm[k]
-		// Lockers of nobody in particular are likely of another network.
-		if o.owner == OfOthers || o.owner == Unknown && o.kind == Locker {
+		net := Poste
+		switch {
+		case o.kind == Locker || o.kind == Ritiro:
+			if str(o.tags["amenity"]) == "post_depot" {
+				continue // mostly closed to the public
+			}
+			if net = Altri; len(o.nets) > 0 {
+				net = o.nets[0]
+			}
+		case o.owner == OfOthers:
 			continue
 		}
 		k := k
@@ -409,30 +494,35 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 				note = map[string]any{"why": "duplicate", "ref": code, "osm_type": other.Type, "osm_id": other.ID}
 				break
 			}
-			if _, ok := places[id]; !ok && codeRe[o.kind] != nil {
+			if !listed[id] && !strings.HasPrefix(id, "loc:") {
 				note = map[string]any{"why": "unlisted", "ref": code}
 			}
 		}
-		if placeKinds[o.kind] == 0 {
+		switch {
+		case (o.kind == Locker || o.kind == Ritiro) && len(o.nets) == 0:
+			note = map[string]any{"why": "no_network"} // OSM does not say whose it is
+		case lists[o.kind+"|"+net] == 0:
 			note = map[string]any{"why": "no_list"} // nothing to compare it with
+		case net == Amazon && o.kind == Locker && (note == nil || note["why"] == "unlisted"):
+			note = map[string]any{"why": "partial_list"} // All The Places finds about half of them
 		}
 		if note != nil {
 			notes[note["why"].(string)]++
 		}
-		add(outRow{id: fmt.Sprintf("osm:%s%d", k.Type, k.ID), mtype: "osm_only", lon: o.lon, lat: o.lat, okey: &k, note: note})
+		add(outRow{id: fmt.Sprintf("osm:%s%d", k.Type, k.ID), mtype: "osm_only", lon: o.lon, lat: o.lat, okey: &k, net: net, note: note})
 	}
 
 	stats := Stats{
 		"generation": gen, "model": ModelVersion, "osm_timestamp": osmTS, "built_at": pyval.IsoNow(),
 		"counts": counts, "tag_counts": tagCounts, "ambiguous": nAmbiguous,
 		"kind_counts": kindCounts, "approx": nApprox, "unplaced": unplaced, "osm_only_notes": notes,
-		"poste_total": len(places), "poste_kinds": placeKinds, "osm_total": len(osm), "combos": combos,
+		"total": len(places), "lists": lists, "osm_total": len(osm), "combos": combos,
 	}
 	dirtyAt, _ := pyval.Float(dirty["at"])
 
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE result_in (
-			id text, match_type text, tag_status text, ambiguous boolean, kind text, approx boolean, note jsonb, lon float8, lat float8,
+			id text, match_type text, tag_status text, ambiguous boolean, kind text, net text, approx boolean, note jsonb, lon float8, lat float8,
 			poste_id text, plon float8, plat float8, poste_tags jsonb, osm_type text, osm_id bigint, osm_version integer,
 			olon float8, olat float8, osm_tags jsonb, distance_m real, score real, diff jsonb, candidates jsonb
 		) ON COMMIT DROP`); err != nil {
@@ -454,12 +544,12 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 				s := float32(*r.score)
 				score = &s
 			}
-			src[i] = []any{r.id, r.mtype, r.tagStatus, r.ambiguous, r.kind, r.approx, jsonOrNil(r.note, r.note == nil), r.lon, r.lat, r.posteID, r.plon, r.plat,
+			src[i] = []any{r.id, r.mtype, r.tagStatus, r.ambiguous, r.kind, r.net, r.approx, jsonOrNil(r.note, r.note == nil), r.lon, r.lat, r.posteID, r.plon, r.plat,
 				jsonOrNil(r.ptags, r.ptags == nil), ot, oid, r.version, r.olon, r.olat,
 				jsonOrNil(r.otags, r.otags == nil), dist, score,
 				jsonOrNil(r.diff, r.diff == nil), jsonOrNil(r.cands, r.cands == nil)}
 		}
-		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"result_in"}, []string{"id", "match_type", "tag_status", "ambiguous", "kind", "approx", "note",
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"result_in"}, []string{"id", "match_type", "tag_status", "ambiguous", "kind", "net", "approx", "note",
 			"lon", "lat", "poste_id", "plon", "plat", "poste_tags", "osm_type", "osm_id", "osm_version", "olon", "olat",
 			"osm_tags", "distance_m", "score", "diff", "candidates"}, pgx.CopyFromRows(src)); err != nil {
 			return err
@@ -467,9 +557,9 @@ func Run(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Stats, er
 		if _, err := tx.Exec(ctx, "DELETE FROM result"); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO result (id, match_type, tag_status, ambiguous, kind, approx, note, geom, poste_id, poste_geom,
+		if _, err := tx.Exec(ctx, `INSERT INTO result (id, match_type, tag_status, ambiguous, kind, net, approx, note, geom, poste_id, poste_geom,
 				poste_tags, osm_type, osm_id, osm_version, osm_geom, osm_tags, distance_m, score, diff, candidates, generation)
-			SELECT id, match_type, tag_status, ambiguous, kind, approx, note, ST_SetSRID(ST_MakePoint(lon, lat), 4326), poste_id,
+			SELECT id, match_type, tag_status, ambiguous, kind, net, approx, note, ST_SetSRID(ST_MakePoint(lon, lat), 4326), poste_id,
 				CASE WHEN plon IS NOT NULL THEN ST_SetSRID(ST_MakePoint(plon, plat), 4326) END, poste_tags,
 				osm_type, osm_id, osm_version,
 				CASE WHEN olon IS NOT NULL THEN ST_SetSRID(ST_MakePoint(olon, olat), 4326) END, osm_tags,

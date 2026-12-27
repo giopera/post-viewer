@@ -5,10 +5,12 @@
 //	post worker [--once]           job loop: reading of Poste's map, comparison, export
 //	post worker crawl              read what is due from Poste's map now, then exit
 //	post worker probe              ask Poste's map for a few places and print them
+//	post worker couriers           read the lists of the couriers that are due
+//	post worker hosts              look for the shops of the pickup points on OSM
 //	post worker atp                import from All The Places what is missing
 //	post worker osm-feed           register the OSM feed again and show its state
 //	post worker conflate|export    rebuild the comparison / write a PBF snapshot now
-//	post import KIND FILE.geojson  import a local file of All The Places (ufficio, cassetta)
+//	post import LIST FILE.geojson  import a local file of All The Places (ufficio, cassetta, amazon, kipoint)
 //	post healthcheck               exit 0 if the local API answers /healthz
 package main
 
@@ -35,7 +37,7 @@ import (
 	"github.com/giopera/post-viewer/backend/internal/worker"
 )
 
-const usage = `usage: post serve | post worker [--once] [loop|crawl|probe|atp|osm-feed|conflate|export] | post import KIND FILE | post healthcheck`
+const usage = `usage: post serve | post worker [--once] [loop|crawl|probe|couriers|hosts|atp|osm-feed|conflate|export] | post import LIST FILE | post healthcheck`
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
@@ -123,7 +125,7 @@ func runWorker(ctx context.Context, args []string) error {
 		switch a {
 		case "--once":
 			once = true
-		case "loop", "crawl", "probe", "atp", "osm-feed", "conflate", "export":
+		case "loop", "crawl", "probe", "couriers", "hosts", "atp", "osm-feed", "conflate", "export":
 			cmd = a
 		default:
 			return fmt.Errorf("unknown worker argument %q\n%s", a, usage)
@@ -145,6 +147,12 @@ func runWorker(ctx context.Context, args []string) error {
 		return err
 	}
 	switch cmd {
+	case "couriers":
+		return poste.Couriers(ctx, cfg, pool)
+	case "hosts":
+		n, err := conflate.FindHosts(ctx, cfg, pool)
+		fmt.Println(n, "places looked up")
+		return err
 	case "atp":
 		return poste.Fallback(ctx, cfg, pool)
 	case "crawl":
@@ -221,9 +229,9 @@ func importFile(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, src := range poste.Sources {
-		if src.Kind == args[0] {
+		if src.Key == args[0] {
 			return poste.ImportATP(ctx, cfg, pool, src, b)
 		}
 	}
-	return fmt.Errorf("unknown kind %q", args[0])
+	return fmt.Errorf("unknown list %q", args[0])
 }

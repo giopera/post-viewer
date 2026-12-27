@@ -23,7 +23,7 @@ func TestParsePoint(t *testing.T) {
 		"servizi":[{"codice":"ATMH24"},{"codice":"WIFI"}],
 		"orari":[{"giorno":"Lunedì","orario":"08:20-19:05"},{"giorno":"Martedì","orario":"08:20-19:05"},{"giorno":"Mercoledì","orario":"08:20-19:05"},
 		{"giorno":"Giovedì","orario":"08:20-13:35"},{"giorno":"Venerdì","orario":"08:20-19:05"},{"giorno":"Sabato","orario":"08:20-12:35"},{"giorno":"Domenica","orario":"Chiuso"}]}`),
-		Sources[0], day)
+		source("ufficio"), day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestParsePoint(t *testing.T) {
 	if p.ID != "uff:42002" || !p.HasGeom || p.Lon != 11.78935492 {
 		t.Errorf("%+v", p)
 	}
-	p, err = ParsePoint([]byte(`{"tipoPunto":"CassettaPostale","nomePunto":"L8580012","lat":"41.88281","lon":"16.17699","orarioVuotatura":"LUN, MER, VEN alle 12:00"}`), Sources[2], day)
+	p, err = ParsePoint([]byte(`{"tipoPunto":"CassettaPostale","nomePunto":"L8580012","lat":"41.88281","lon":"16.17699","orarioVuotatura":"LUN, MER, VEN alle 12:00"}`), source("cassetta"), day)
 	if err != nil || p.ID != "cas:L8580012" || p.Tags["collection_times"] != "Mo,We,Fr 12:00" {
 		t.Errorf("%+v, %v", p, err)
 	}
@@ -93,7 +93,7 @@ func TestCrawlFindsEverything(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := &config.Config{PosteAPI: srv.URL}
-	src := Sources[2]
+	src := source("cassetta")
 	run := func(known [][2]float64) int {
 		queue := Plan(Italy, known, cellTarget)
 		found := map[string]bool{}

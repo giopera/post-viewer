@@ -1,4 +1,5 @@
-/* Uffici postali, cassette e locker di Poste Italiane confrontati con OpenStreetMap.
+/* Uffici postali, cassette, locker e punti di ritiro di Poste Italiane e dei corrieri
+   confrontati con OpenStreetMap.
    Plain JS + MapLibre, nessun passaggio di build. */
 (function () {
   "use strict";
@@ -10,31 +11,43 @@
   const API = (params.get("api") || cfg.apiUrl).replace(/\/$/, "");
 
   // Ogni punto ha più categorie indipendenti:
-  //  - tipo: ufficio, cassetta o locker (forma del simbolo: cerchio, quadrato, rombo);
+  //  - tipo: ufficio, cassetta, locker o punto di ritiro (forma: cerchio, quadrato, rombo, casetta);
+  //  - rete: Poste, un corriere, o altri;
   //  - abbinamento: come è stata trovata la corrispondenza su OSM (colore del punto);
-  //  - tag: se i tag OSM sono coerenti con i dati di Poste (anello attorno al punto);
+  //  - tag: se i tag OSM sono coerenti con quelli della rete (anello attorno al punto);
   //  - candidati: se c'erano altri oggetti OSM altrettanto plausibili (alone viola).
   // [chiave, colore, etichetta, descrizione]
   const KIND = [
     ["ufficio", "#475569", "Uffici Postali", "amenity=post_office"],
     ["cassetta", "#475569", "Cassette Postali", "amenity=post_box"],
-    ["locker", "#475569", "Locker", "Ritiro e spedizione dei pacchi: amenity=parcel_locker. Su OSM, solo quelli di Poste (PuntoPoste, Locker Italia)"],
+    ["locker", "#475569", "Locker", "Ritiro e spedizione dei pacchi: amenity=parcel_locker"],
+    ["ritiro", "#475569", "Punti Di Ritiro", "Negozi che consegnano pacchi (post_office=post_partner) e filiali dei corrieri (office=courier)"],
   ];
-  const KIND_NAME = { ufficio: "Ufficio postale", cassetta: "Cassetta postale", locker: "Locker" };
-  const KIND_MANY = { ufficio: ["ufficio", "uffici"], cassetta: ["cassetta", "cassette"], locker: ["locker", "locker"] };
+  const NET = [
+    ["poste", "Poste", "Poste Italiane: uffici, cassette, locker e negozi Punto Poste"],
+    ["inpost", "InPost", "Locker e negozi InPost Point"],
+    ["amazon", "Amazon", "Amazon Locker. L'elenco disponibile ne ha circa metà"],
+    ["fedex", "FedEx", "Filiali e negozi FedEx dove si ritira"],
+    ["kipoint", "Kipoint", "Negozi Kipoint, del gruppo Poste"],
+    ["altri", "Altri Corrieri", "Solo da OSM, senza un elenco con cui confrontarli: BRT, GLS, DHL, UPS e chi non ha il nome della rete"],
+  ];
+  const NET_NAME = { ...Object.fromEntries(NET.map(([n, name]) => [n, name])), altri: "" };
+  const KIND_NAME = { ufficio: "Ufficio postale", cassetta: "Cassetta postale", locker: "Locker", ritiro: "Punto di ritiro" };
+  const KIND_MANY = { ufficio: ["ufficio", "uffici"], cassetta: ["cassetta", "cassette"], locker: ["locker", "locker"], ritiro: ["punto di ritiro", "punti di ritiro"] };
   const count = (k, n) => `${UI.num(n)} ${KIND_MANY[k][n === 1 ? 0 : 1]}`;
   const MATCH = [
-    ["ref", "#065f46", "Trovato Per Codice", "OSM riporta il codice di Poste (ref) entro 5 km"],
-    ["near", "#16a34a", "Trovato Vicino", "Dello stesso tipo su OSM: uffici entro 75 m, cassette e locker entro 50 m"],
-    ["probable", "#0891b2", "Trovato Probabile", "Uffici entro 250 m, o 500 m con nome simile o stesso indirizzo; cassette e locker entro 150 m"],
-    ["poste_only", "#dc2626", "Solo Poste", "Non trovato su OpenStreetMap"],
-    ["osm_only", "#64748b", "Solo OSM", "Su OpenStreetMap, senza un punto di Poste abbinato: può essere chiuso, rimosso o di un altro operatore"],
+    ["ref", "#065f46", "Trovato Per Codice", "OSM riporta il codice del punto (ref) entro 5 km"],
+    ["near", "#16a34a", "Trovato Vicino", "Dello stesso tipo su OSM: uffici e punti di ritiro entro 75 m, cassette e locker entro 50 m"],
+    ["probable", "#0891b2", "Trovato Probabile", "Uffici entro 250 m, o 500 m con nome simile o stesso indirizzo; gli altri entro 150 m"],
+    ["host", "#a16207", "Negozio Senza Servizio", "Il negozio è su OSM, ma senza i tag del ritiro pacchi. Non conta tra i trovati"],
+    ["poste_only", "#dc2626", "Manca Su OSM", "Non trovato su OpenStreetMap"],
+    ["osm_only", "#64748b", "Solo OSM", "Su OpenStreetMap, senza un punto della rete abbinato: può essere chiuso, rimosso o di un corriere senza elenco"],
   ];
   const TAGS = [
     ["ok", "#4ade80", "Tag Coerenti", "Nessuna differenza, o solo valori equivalenti"],
     ["missing", "#f59e0b", "Tag Mancanti Su OSM", "OSM non ha tutti i tag che si possono confrontare: operatore, codice, telefono, orari"],
     ["conflict", "#e11d48", "Tag In Conflitto", "Valori diversi: orari, telefono, codice o operatore"],
-    ["none", "#cbd5e1", "Senza Confronto", "Solo Poste o solo OSM: niente da confrontare"],
+    ["none", "#cbd5e1", "Senza Confronto", "Da una parte sola: niente da confrontare"],
   ];
   const AMB_COLOR = "#7c3aed";
   const AMB_DESC = "Altri oggetti OSM vicini sono candidati altrettanto plausibili";
@@ -44,20 +57,20 @@
   const TAG_COLOR = Object.fromEntries(TAGS.map(([t, c]) => [t, c]));
   // Segno bianco di ogni abbinamento, disegnato da ui.js nei punti, nella legenda e
   // nell'elenco: le categorie si distinguono anche senza vedere i colori.
-  const MARK = { ref: "code", near: "near", probable: "probable", poste_only: "missing", osm_only: "osm" };
+  const MARK = { ref: "code", near: "near", probable: "probable", host: "differs", poste_only: "missing", osm_only: "osm" };
   const OSM_TYPE = { n: "node", w: "way", r: "relation" };
   const PCT = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 });
   const PCT0 = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 0 });
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
   const DAY_FMT = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Rome" });
 
-  // Filtri: chiavi "k:<tipo>", "m:<abbinamento>", "t:<tag>". Un punto è visibile se tutte
+  // Filtri: chiavi "k:<tipo>", "n:<rete>", "m:<abbinamento>", "t:<tag>". Un punto è visibile se tutte
   // le sue categorie sono attive. "a:0" manca quando si mostrano solo gli ambigui.
-  const ALL_KEYS = [...KIND.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...TAGS.map(([t]) => "t:" + t), "a:0"];
-  const saved = JSON.parse(localStorage.getItem("pv-filters") || "null");
+  const ALL_KEYS = [...KIND.map(([t]) => "k:" + t), ...NET.map(([t]) => "n:" + t), ...MATCH.map(([t]) => "m:" + t), ...TAGS.map(([t]) => "t:" + t), "a:0"];
+  const saved = JSON.parse(localStorage.getItem("pv-filters-2") || "null");
   const enabled = new Set((saved || ALL_KEYS).filter((k) => ALL_KEYS.includes(k)));
-  const passes = (k, m, t, a) => enabled.has("k:" + k) && enabled.has("m:" + m) && enabled.has("t:" + (t || "none")) && (a || enabled.has("a:0"));
-  const parseCombo = (key) => { const [m, t, a, k] = key.split("|"); return [k, m, t || null, a === "1"]; };
+  const passes = (k, n, m, t, a) => enabled.has("k:" + k) && enabled.has("n:" + n) && enabled.has("m:" + m) && enabled.has("t:" + (t || "none")) && (a || enabled.has("a:0"));
+  const parseCombo = (key) => { const [m, t, a, k, n] = key.split("|"); return [k, n, m, t || null, a === "1"]; };
 
   // ---------------------------------------------------------------- legenda
   // Clic sul nome: mostra/nasconde la categoria (simbolo sbiadito se nascosta).
@@ -66,11 +79,12 @@
   const legendItems = {};
   function toggle(key, on) {
     on ? enabled.add(key) : enabled.delete(key);
-    localStorage.setItem("pv-filters", JSON.stringify([...enabled]));
+    localStorage.setItem("pv-filters-2", JSON.stringify([...enabled]));
     showCounts();
+    showCompleteness();
     render(); // i filtri lavorano sui dati già scaricati: nessuna nuova richiesta
   }
-  const ACTION = ["m:poste_only", "t:missing", "t:conflict"]; // voci su cui c'è da lavorare
+  const ACTION = ["m:host", "m:poste_only", "t:missing", "t:conflict"]; // voci su cui c'è da lavorare
   function legendGroup(title, options, prefix, items, swatch) {
     const box = UI.legendGroup(title, { parent: legendEl, ...options });
     for (const [t, color, name, desc] of items) {
@@ -94,9 +108,10 @@
     ALL_KEYS.forEach((k) => enabled.add(k));
     Object.values(legendItems).forEach((b) => b.setAttribute("aria-pressed", "true"));
     showSwitch();
-    localStorage.removeItem("pv-filters");
+    localStorage.removeItem("pv-filters-2");
     updateFilteredBadge();
     showCounts();
+    showCompleteness();
     render();
   }
   const updateFilteredBadge = () => UI.setFiltered(filtersActive(), showAll);
@@ -115,6 +130,7 @@
 
   // Il tipo viene prima: i numeri degli altri gruppi sono dei soli tipi scelti.
   legendGroup("Tipo", { scope: "in Italia" }, "k:", KIND, (t, c) => `<span class="swatch ${t}" style="background:${c}"></span>`);
+  legendGroup("Rete", { open: false }, "n:", NET.map(([t, name, desc]) => [t, "", name, desc]), () => '<span class="swatch check"></span>');
   legendGroup("Abbinamento", { ring: "anello esterno" }, "m:", MATCH, (t, c) => UI.swatch(c, MARK[t]));
   // Chiuso alla prima visita: così le altre voci stanno tutte in una finestra alta 800 px.
   legendGroup("Tag", { ring: "anello medio", open: false }, "t:", TAGS, (t, c) => UI.ring(c, t));
@@ -156,15 +172,25 @@
     return g.getImageData(0, 0, w, h);
   }
 
-  // Simbolo delle cassette (quadrato) e dei locker (rombo, lo stesso ruotato dalla mappa),
-  // con il bordo del colore dello stato dei tag.
-  function squareImage(match, tag) {
+  // Simbolo delle cassette (quadrato), dei locker (rombo, lo stesso ruotato dalla mappa) e
+  // dei punti di ritiro (casetta), con il bordo del colore dello stato dei tag.
+  const SHAPE = {
+    box: (g, n, w, round) => g.roundRect(w, w, n - 2 * w, n - 2 * w, round),
+    house: (g, n, w, round) => {
+      const at = [[0.5, 0], [1, 0.42], [1, 1], [0, 1], [0, 0.42]].map(([x, y]) => [w + x * (n - 2 * w), w + y * (n - 2 * w)]);
+      g.moveTo((at[3][0] + at[4][0]) / 2, (at[3][1] + at[4][1]) / 2);
+      for (const i of [4, 0, 1, 2, 3]) g.arcTo(...at[i], ...at[(i + 1) % 5], round / 2);
+      g.closePath();
+    },
+  };
+  function shapeImage(shape, match, tag) {
     const r = ARROW.ratio, n = 20 * r, compared = tag !== "none", w = (compared ? 3 : 1.5) * 1.35 * r, c = document.createElement("canvas");
     c.width = c.height = n;
     const g = c.getContext("2d");
     g.fillStyle = compared ? TAG_COLOR[tag] : "#fff";
-    g.beginPath(); g.roundRect(0, 0, n, n, 4.5 * r); g.fill();
+    g.beginPath(); SHAPE[shape](g, n, 0, 4.5 * r); g.fill();
     // Come negli anelli degli uffici: tratteggiato in conflitto, due interruzioni se manca qualcosa.
+    g.globalCompositeOperation = "source-atop"; // non fuori dalla sagoma
     g.fillStyle = "#fff";
     const gaps = { conflict: [3.5, 10, 16.5], missing: [10] }[tag] || [], len = tag === "missing" ? 5 : 2.6;
     for (const at of gaps) {
@@ -172,7 +198,7 @@
       if (tag === "conflict") g.fillRect(0, (at - len / 2) * r, n, len * r);
     }
     g.fillStyle = COLOR[match];
-    g.beginPath(); g.roundRect(w, w, n - 2 * w, n - 2 * w, 2.5 * r); g.fill();
+    g.beginPath(); SHAPE[shape](g, n, w, 2.5 * r); g.fill();
     return g.getImageData(0, 0, n, n);
   }
 
@@ -180,7 +206,7 @@
   // Disegnate quando servono, anche dopo un cambio della mappa di base.
   const IMAGES = {
     ...Object.fromEntries([...MATCH, ["alt", AMB_COLOR]].map(([t, color]) => ["arrow-" + t, () => arrowImage(color)])),
-    ...Object.fromEntries(MATCH.flatMap(([m]) => TAGS.map(([t]) => [`box-${m}-${t}`, () => squareImage(m, t)]))),
+    ...Object.fromEntries(Object.keys(SHAPE).flatMap((s) => MATCH.flatMap(([m]) => TAGS.map(([t]) => [`${s}-${m}-${t}`, () => shapeImage(s, m, t)])))),
   };
   map.on("styleimagemissing", ({ id }) => {
     if (IMAGES[id] && !map.hasImage(id)) map.addImage(id, IMAGES[id](), { pixelRatio: ARROW.ratio });
@@ -190,7 +216,7 @@
   map.once("style.load", () => {
     for (const id of ["stations", "links", "arrows", "osmpos"]) map.addSource(id, { type: "geojson", data: empty });
 
-    // Linea continua Poste → OSM con la punta di freccia sull'oggetto OSM.
+    // Linea continua dalla rete a OSM con la punta di freccia sull'oggetto OSM.
     map.addLayer({ id: "links", type: "line", source: "links", filter: linkFilter(),
       layout: { "line-cap": "round" },
       paint: { "line-color": linkColor, "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.5, 16, 2.5, 20, 3.5] } });
@@ -216,7 +242,7 @@
     map.addLayer({ id: "halo", type: "circle", source: "stations", filter: ["==", ["get", "ambiguous"], true],
       paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 9, 13, 12, 17, 16],
                "circle-color": "rgba(124,58,237,0.12)", "circle-stroke-width": 2, "circle-stroke-color": AMB_COLOR } });
-    // Ufficio: cerchio; cassetta: quadrato; locker: rombo. Colore = abbinamento, anello = stato dei tag.
+    // Ufficio: cerchio; cassetta: quadrato; locker: rombo; punto di ritiro: casetta. Colore = abbinamento, anello = stato dei tag.
     // Le posizioni approssimative (centro del paese) sono semitrasparenti.
     map.addLayer({ id: "stations", type: "circle", source: "stations", filter: ["==", ["get", "kind"], "ufficio"],
       paint: {
@@ -237,7 +263,7 @@
       ["concat", "ring-", ["get", "tag_status"]], [0.5, 0.7, 1]);
     over("marks", office, mark, [0.5, 0.7, 1], faded);
     map.addLayer({ id: "boxes", type: "symbol", source: "stations", filter: ["!=", ["get", "kind"], "ufficio"],
-      layout: { "icon-image": ["concat", "box-", ["get", "match_type"], "-", ["coalesce", ["get", "tag_status"], "none"]],
+      layout: { "icon-image": ["concat", ["match", ["get", "kind"], "ritiro", "house-", "box-"], ["get", "match_type"], "-", ["coalesce", ["get", "tag_status"], "none"]],
                 "icon-rotate": ["case", ["==", ["get", "kind"], "locker"], 45, 0],
                 "icon-allow-overlap": true, "icon-ignore-placement": true,
                 "icon-size": ["interpolate", ["linear"], ["zoom"], 8, 0.55, 13, 0.75, 17, 1.05] },
@@ -390,13 +416,13 @@
       }
       for (const f of t.features) {
         const p = f.properties;
-        if (seen.has(p.id) || !passes(p.kind, p.match_type, p.tag_status, p.ambiguous)) continue;
+        if (seen.has(p.id) || !passes(p.kind, p.net, p.match_type, p.tag_status, p.ambiguous)) continue;
         seen.add(p.id);
         // Sbiadita solo se è disegnata nella posizione approssimativa (non su quella di OSM).
         points.push(UI.withPoint({ ...f, properties: { ...p, vague: p.approx && !p.osm } }));
         if (!p.poste || p.poste.lon == null || p.approx) continue;
         const from = [p.poste.lon, p.poste.lat];
-        if (p.osm) addLink(out, p.id, p.match_type, from, [p.osm.lon, p.osm.lat], false);
+        if (p.osm?.lon != null) addLink(out, p.id, p.match_type, from, [p.osm.lon, p.osm.lat], false);
         // Punto ambiguo: una freccia verso ogni altro candidato OSM.
         if (p.ambiguous) for (const c of p.candidates || []) addLink(out, p.id, p.match_type, from, [c.lon, c.lat], true);
       }
@@ -417,17 +443,25 @@
     for (const { properties: p } of inView.points) {
       if (!b.contains([p.lon, p.lat])) continue;
       const tags = p.tag_status === "missing" || p.tag_status === "conflict" ? NAME[p.tag_status] : null;
-      rows.push({ id: p.id, title: titleOf(p.kind, p.poste, p.osm), at: [p.lon, p.lat], color: COLOR[p.match_type], mark: MARK[p.match_type],
-        sub: [p.kind === "ufficio" ? null : p.kind === "cassetta" && !p.poste?.["@indirizzo"] ? null : KIND_NAME[p.kind], NAME[p.match_type], tags, p.ambiguous ? "Ambiguo" : null].filter(Boolean).join(" · ") });
+      rows.push({ id: p.id, title: titleOf(p.kind, p.net, p.poste, p.osm), at: [p.lon, p.lat], color: COLOR[p.match_type], mark: MARK[p.match_type],
+        sub: [kindIn(titleOf(p.kind, p.net, p.poste, p.osm), p.kind, p.net), NAME[p.match_type], tags, p.ambiguous ? "Ambiguo" : null].filter(Boolean).join(" · ") });
     }
     return rows.length || !inView.clustered ? rows : "Avvicinati per vedere i singoli punti";
   }
-  // Uffici: il nome di Poste ("Milano 32"); cassette: l'indirizzo, perché non hanno un nome.
-  function titleOf(kind, poste, osm) {
+  // Tipo e rete sotto al titolo, se il titolo non li dice già.
+  const netKind = (kind, net) => (kind === "locker" || kind === "ritiro" ? `${KIND_NAME[kind]} ${NET_NAME[net]}`.trim() : KIND_NAME[kind]);
+  const kindIn = (title, kind, net) => (title.startsWith(KIND_NAME[kind]) ? null : netKind(kind, net));
+  // Uffici: il nome di Poste ("Milano 32"); cassette: l'indirizzo, perché non hanno un nome;
+  // locker: la rete; punti di ritiro: il negozio.
+  function titleOf(kind, net, poste, osm) {
     const nome = poste?.["@nome"];
     if (kind === "ufficio") return nome ? `Ufficio postale ${nome}` : osm?.name || KIND_NAME[kind];
     if (kind === "cassetta") return poste?.["@indirizzo"] || osm?.name || KIND_NAME[kind];
-    return nome || osm?.name || KIND_NAME[kind];
+    if (kind === "locker") {
+      if (net === "altri") return osm?.name || `Locker ${osm?.brand || osm?.operator || ""}`.trim();
+      return `Locker ${NET_NAME[net]}`;
+    }
+    return nome || osm?.name || osm?.brand || netKind(kind, net);
   }
   UI.setObjects({ title: "Punti nella vista", rows: listRows, open: (row) => openPopup(row.id, row.at) });
 
@@ -443,8 +477,8 @@
       const kinds = {};
       let total = 0, amb = 0;
       for (const [key, n] of Object.entries(f.properties.counts)) {
-        const [k, m, t, a] = parseCombo(key);
-        if (!n || !passes(k, m, t, a)) continue;
+        const [k, net, m, t, a] = parseCombo(key);
+        if (!n || !passes(k, net, m, t, a)) continue;
         counts[m] = (counts[m] || 0) + n;
         tags[t || "none"] = (tags[t || "none"] || 0) + n;
         if (a) amb += n;
@@ -565,14 +599,26 @@
 
   // ---------------------------------------------------------------- popup stazione
   // ---------------------------------------------------------------- editor
-  // I dati di Poste non hanno una licenza aperta: codice, orari e telefono non vengono mai
+  // Gli elenchi di Poste e dei corrieri non hanno una licenza aperta: codice, nome, orari e telefono non vengono mai
   // proposti. Per un punto da aggiungere si preparano solo i tag che dicono che cos'è.
   const BASE = {
     ufficio: { amenity: "post_office", operator: "Poste Italiane", "operator:wikidata": "Q495026" },
     cassetta: { amenity: "post_box", operator: "Poste Italiane", "operator:wikidata": "Q495026" },
     locker: { amenity: "parcel_locker", brand: "PuntoPoste", "brand:wikidata": "Q110748322", operator: "Poste Italiane", "operator:wikidata": "Q495026" },
   };
-  const CHANGESET = { comment: "Uffici postali, cassette e locker verificati sul posto", source: "survey" };
+  // Per i corrieri, le chiavi dell'elenco che dicono solo che cos'è (i valori li scrive questo sito).
+  const SAYS_WHAT = /^(amenity|office|brand|operator|(brand|operator):wikidata|post_office|post_office:(brand|brand:wikidata|parcel_from|parcel_to|parcel_pickup))$/;
+  const baseTags = (kind, net, tags) => (net === "poste" && BASE[kind]) || Object.fromEntries(Object.entries(tags).filter(([k]) => SAYS_WHAT.test(k)));
+  // Per un negozio già su OSM: si aggiunge la rete a quelle che ha già.
+  function serviceTags(tags, osm) {
+    const out = baseTags("ritiro", "", tags);
+    for (const k of ["post_office:brand", "post_office:brand:wikidata"]) {
+      if (out[k] && osm[k]) out[k] = [...new Set([...osm[k].split(";").map((v) => v.trim()), out[k]])].join(";");
+    }
+    if (osm.amenity === "post_office") delete out.post_office;
+    return Object.fromEntries(Object.entries(out).filter(([k, v]) => osm[k] !== v));
+  }
+  const CHANGESET = { comment: "Uffici postali, cassette, locker e punti di ritiro verificati sul posto", source: "survey" };
   const tagText = (tags) => Object.entries(tags).map(([k, v]) => `${k}=${v}`).join("\n");
   const josmTagParam = (tags) => encodeURIComponent(Object.entries(tags).map(([k, v]) => `${k}=${v}`).join("|"));
   const idHash = (extra) => new URLSearchParams({ ...extra, ...CHANGESET }).toString().replace(/\+/g, "%20");
@@ -623,7 +669,7 @@
     same: { icon: "✓", label: "Uguale", many: "uguali", order: 5 },
     osm: { icon: "·", label: "Solo su OSM", order: 6 },
     unknown: { icon: "?", label: "Da confrontare a mano: valore OSM troppo ricco", order: 2 },
-    poste: { icon: "·", label: "Solo nei dati di Poste", order: 7 },
+    poste: { icon: "·", label: "Solo nei dati della rete", order: 7 },
     info: { icon: "·", label: "Non confrontato", order: 8 },
   };
 
@@ -631,8 +677,8 @@
   // Un orario non va a capo dentro "13:35".
   const breakable = (v) => esc(v).replace(/[_/;@.](?=[^\s;])|:(?=[^\s;\d])/g, "$&<wbr>");
 
-  const NOT_COMPARED = new Set(["atm", "internet_access", "operator:wikidata", "brand:wikidata"]);
-  function diffTable(ptags, otags, serverDiff, hasPoste, hasOsm) {
+  const NOT_COMPARED = new Set(["atm", "internet_access", "operator:wikidata", "brand:wikidata", "post_office:brand:wikidata"]);
+  function diffTable(ptags, otags, serverDiff, hasPoste, hasOsm, net) {
     const keys = [...new Set([...Object.keys(ptags), ...Object.keys(otags)])];
     if (!keys.length) return "";
     const rows = keys.map((k) => {
@@ -658,7 +704,7 @@
         ${hasOsm ? `<td>${r.ov == null ? none : breakable(r.ov)}</td>` : ""}
         ${both ? `<td class="st"><span aria-hidden="true">${STATES[r.st].icon}</span><span class="sr-only">${STATES[r.st].label}</span></td>` : ""}</tr>`).join("");
     return `${summary ? `<div class="chips">${summary}</div>` : ""}
-      <table class="diff-table"><tr><th>Tag</th>${hasPoste ? "<th>Poste</th>" : ""}${hasOsm ? "<th>OSM</th>" : ""}${both ? '<th class="st">Stato</th>' : ""}</tr>${body}</table>`;
+      <table class="diff-table"><tr><th>Tag</th>${hasPoste ? `<th>${NET_NAME[net]}</th>` : ""}${hasOsm ? "<th>OSM</th>" : ""}${both ? '<th class="st">Stato</th>' : ""}</tr>${body}</table>`;
   }
 
   function badges(d) {
@@ -669,7 +715,7 @@
   }
 
   const station = (id) => UI.getJSON(`${API}/v1/places/${encodeURIComponent(id)}`);
-  // Nell'indirizzo: ?r=n123 per gli oggetti solo su OSM, ?r=uff:42002 per quelli di Poste.
+  // Nell'indirizzo: ?r=n123 per gli oggetti solo su OSM, ?r=uff:42002 per quelli degli elenchi.
   const toLink = (id) => id.replace(/^osm:/, "");
   const fromLink = (r) => (/^[nwr]\d+$/.test(r) ? "osm:" + r : r);
   async function openLinked(r) {
@@ -694,22 +740,26 @@
       popup.setHTML(`Impossibile caricare i dettagli: ${esc(err.message)}`);
       return;
     }
-    const poste = data.poste, osm = data.osm, diff = data.diff || {}, kind = data.kind;
+    const poste = data.poste, osm = data.osm, diff = data.diff || {}, { kind, net } = data, from = NET_NAME[net];
     const all = poste ? poste.tags : {}, otags = osm?.tags || {};
     // Solo i tag OSM: niente chiavi interne (@...).
     const ptags = Object.fromEntries(Object.entries(all).filter(([k]) => !k.startsWith("@")));
-    const table = diffTable(ptags, otags, diff, !!poste, !!osm);
+    const table = diffTable(ptags, otags, diff, !!poste, !!osm, net);
     // Senza una posizione precisa di Poste si usa quella di OSM.
-    const [lon, lat] = poste && !(data.approx && osm) ? [poste.lon, poste.lat] : [osm.lon, osm.lat];
+    const [lon, lat] = poste && !(data.approx && osm?.lon != null) ? [poste.lon, poste.lat] : [osm.lon, osm.lat];
     const links = [];
     let editors = "";
     if (osm) {
       const t = OSM_TYPE[osm.type];
       links.push(`<a href="${osm.url}" target="_blank" rel="noopener">OSM ${t}/${osm.id}</a>`);
       const todo = poste ? data.tag_status !== "ok" : data.note;
-      editors = UI.editButtons(t, osm.id, [osm.lon, osm.lat], CHANGESET, { plain: !todo });
+      editors = UI.editButtons(t, osm.id, [osm.lon ?? lon, osm.lat ?? lat], CHANGESET, { plain: !todo });
+      if (data.match_type === "host") {
+        const add = serviceTags(all, otags);
+        if (Object.keys(add).length) editors += `<div class="editors"><button type="button" class="ed" data-copy="${esc(tagText(add))}" title="${esc(tagText(add))}">Copia i tag del servizio</button></div>`;
+      }
     } else {
-      const tags = BASE[kind];
+      const tags = baseTags(kind, net, all);
       // Con una posizione approssimativa il punto va cercato a mano: solo i tag, da incollare.
       editors = `<div class="editors">${data.approx ? `<button type="button" class="ed primary" data-copy="${esc(tagText(tags))}">Copia i tag di base</button>`
         : `<button type="button" class="ed primary" data-open="${esc(`https://www.openstreetmap.org/edit?editor=id#${idHash({ map: `20/${lat}/${lon}` })}`)}"
@@ -720,20 +770,22 @@
       `<li><a href="https://www.openstreetmap.org/${OSM_TYPE[c.osm_type]}/${c.osm_id}" target="_blank" rel="noopener">${OSM_TYPE[c.osm_type]}/${c.osm_id}</a>
        · ${UI.num(c.distance_m)} m${c.name ? ` · ${esc(c.name)}` : ""}${c.taken ? " · già abbinato a un altro punto" : ""}</li>`).join("");
     const candTitle = data.ambiguous ? "Altri candidati OSM altrettanto plausibili" : "Oggetti OSM più vicini";
-    const title = titleOf(kind, poste && all, osm && otags);
-    const sub = [title.startsWith(KIND_NAME[kind]) ? null : KIND_NAME[kind], all.ref].filter(Boolean).join(" · ");
+    const title = titleOf(kind, net, poste && all, osm && otags);
+    const sub = [kindIn(title, kind, net), all.ref || all["ref:inpost"] || all["ref:fedex"]].filter(Boolean).join(" · ");
     const where = [kind === "cassetta" ? null : all["@indirizzo"], [all["@cap"], all["@citta"], all["@provincia"] && `(${all["@provincia"]})`].filter(Boolean).join(" ")].filter(Boolean).join(", ");
     const days = (all["@incerti"] || "").split(",").filter(Boolean).map((d) => DAY_NAME[d]);
     popup.setHTML(`<div class="popup">
       <h2>${esc(title)} <span class="h-sub">${esc(sub)}</span></h2>
       ${where ? `<div class="addr">${esc(where)}</div>` : ""}
+      ${all["@dove"] ? `<div class="addr">${esc(all["@dove"])}</div>` : ""}
       <div class="badges">${badges(data)}</div>
-      <div>${data.note?.why === "no_list" ? "Su OpenStreetMap" : matchText(kind, data.match_type)}${data.distance_m != null ? ` · <b>${UI.num(data.distance_m)} m</b> di distanza` : ""}</div>
-      ${noteHTML(data.note, kind)}
+      <div>${/^no_/.test(data.note?.why) ? "Su OpenStreetMap" : matchText(kind, data.match_type)}${data.distance_m != null ? ` · <b>${UI.num(data.distance_m)} m</b> di distanza` : ""}</div>
+      ${noteHTML(data.note, kind, net)}
       ${all["@chiuso"] ? `<div class="warn">Sulla mappa di Poste risulta chiuso per tutta la settimana: può essere in ristrutturazione o chiuso del tutto.</div>` : ""}
-      ${data.approx ? `<div class="warn">${osm ? "Poste non ha una posizione precisa: sulla mappa è mostrata quella di OSM."
-        : "Posizione approssimativa: Poste ha messo più punti nello stesso posto. Cerca l'indirizzo prima di aggiungerlo."}</div>` : ""}
-      ${data.match_type === "poste_only" && !data.approx ? `<div class="muted">Vai a vedere prima di aggiungerlo: posizione e dati di Poste non sono verificati e non si possono copiare.</div>` : ""}
+      ${data.match_type === "host" ? `<div class="muted">Chiedi in negozio se consegna ancora i pacchi di ${esc(from)}, poi aggiungi i tag del servizio.</div>` : ""}
+      ${data.approx ? `<div class="warn">${osm ? `${from} non ha una posizione precisa: sulla mappa è mostrata quella di OSM.`
+        : `Posizione approssimativa: ${from} ha messo più punti nello stesso posto. Cerca l'indirizzo prima di aggiungerlo.`}</div>` : ""}
+      ${data.match_type === "poste_only" && !data.approx ? `<div class="muted">Vai a vedere prima di aggiungerlo: posizione e dati di ${esc(from)} non sono verificati e non si possono copiare.${kind === "ritiro" && all.post_office ? " Se il negozio è già su OSM, aggiungi il servizio al negozio." : ""}</div>` : ""}
       ${links.length ? `<div class="links">${links.join("")}</div>` : ""}
       ${editors}
       ${table}
@@ -742,35 +794,55 @@
     </div>`);
   }
   // La spiegazione della legenda vale per tutti i tipi: qui solo le distanze di questo.
-  const NEAR_M = { ufficio: 75, cassetta: 50, locker: 50 };
+  const NEAR_M = { ufficio: 75, cassetta: 50, locker: 50, ritiro: 75 };
   const matchText = (kind, m) => (m === "near" ? `Su OSM entro ${NEAR_M[kind]} m`
     : m === "probable" ? (kind === "ufficio" ? "Su OSM più lontano, ma senza altri uffici più adatti" : `Su OSM entro 150 m`) : DESC[m]);
   const DAY_NAME = { Mo: "lunedì", Tu: "martedì", We: "mercoledì", Th: "giovedì", Fr: "venerdì", Sa: "sabato", Su: "domenica" };
   // Perché un punto è solo su OSM, quando lo dice il suo codice.
-  function noteHTML(n, kind) {
+  function noteHTML(n, kind, net) {
     if (!n) return "";
-    if (n.why === "no_list") return `<div class="muted">Non è confrontato: l'elenco dei locker di Poste non è ancora stato letto.</div>`;
-    if (n.why === "unlisted") return `<div class="warn">Il codice ${esc(n.ref)} non è nell'elenco di Poste: ${kind === "ufficio" ? "l'ufficio può essere chiuso" : "la cassetta può essere stata rimossa"}, o il codice è cambiato.</div>`;
+    if (n.why === "no_list") return `<div class="muted">Non è confrontato: ${net === "altri" ? "non c'è un elenco pubblico di questa rete" : `l'elenco di ${NET_NAME[net]} non è ancora stato letto`}.</div>`;
+    if (n.why === "no_network") return `<div class="warn">OSM non dice di quale rete è: ${kind === "locker" ? "mancano brand e operator" : "manca post_office:brand"}.</div>`;
+    if (n.why === "partial_list") return `<div class="muted">L'elenco di Amazon raccolto da All The Places ha circa metà dei locker: se questo non c'è, non vuol dire che sia stato tolto.</div>`;
+    if (n.why === "unlisted") return `<div class="warn">Il codice ${esc(n.ref)} non è nell'elenco di ${NET_NAME[net]}: ${{ ufficio: "l'ufficio può essere chiuso", cassetta: "la cassetta può essere stata rimossa", locker: "il locker può essere stato rimosso", ritiro: "il negozio può non fare più il servizio" }[kind]}, o il codice è cambiato.</div>`;
     return `<div class="warn">Il codice ${esc(n.ref)} è anche su <a href="https://www.openstreetmap.org/${OSM_TYPE[n.osm_type]}/${n.osm_id}" target="_blank" rel="noopener">un altro oggetto OSM</a>, abbinato al suo posto.</div>`;
   }
 
   // ---------------------------------------------------------------- stato e totali
   const fmtDate = (s) => (s ? DATE_FMT.format(new Date(s)) : "sconosciuto");
   const fmtDay = (d) => DAY_FMT.format(new Date(d));
-  // Quota dei punti di Poste trovata su OSM, compresi quelli senza posizione.
-  function showCompleteness(c) {
-    if (!c?.poste_total) return;
-    const found = MATCH.reduce((n, [t]) => n + (/_only$/.test(t) ? 0 : c.counts?.[t] || 0), 0);
-    // Solo i tipi di cui c'è l'elenco di Poste.
-    const read = KIND.filter(([k]) => c.poste_kinds?.[k]).map(([k]) => KIND_MANY[k][1]);
-    UI.setCompleteness(found, c.poste_total, `${read.join(", ").replace(/, ([^,]+)$/, " e $1")} di Poste su OSM`);
-    for (const [k, , , desc] of KIND) {
-      const total = c.poste_kinds?.[k];
-      if (!total) continue;
-      const on = Object.entries(c.combos || {}).reduce((n, [key, v]) => { const [kk, m] = parseCombo(key); return n + (kk === k && !/_only$/.test(m) ? v : 0); }, 0);
-      legendItems["k:" + k].querySelector(".tip").textContent = `${desc}. Poste ne ha ${UI.num(total)}: ${PCT0.format(on / total)} su OSM`;
+  // Quota dei punti degli elenchi trovata su OSM, compresi quelli senza posizione: dei soli
+  // tipi e reti scelti. Un negozio senza i tag del servizio non è ancora trovato.
+  const NOT_FOUND = new Set(["host", "poste_only", "osm_only"]);
+  const join = (list) => list.join(", ").replace(/, ([^,]+)$/, " e $1");
+  let built = null;
+  function showCompleteness() {
+    if (!built?.lists) return;
+    const total = {}, found = {}, kinds = new Set(), nets = new Set();
+    const add = (o, k, n, v) => {
+      if (enabled.has("n:" + n)) o["k:" + k] = (o["k:" + k] || 0) + v;
+      if (enabled.has("k:" + k)) o["n:" + n] = (o["n:" + n] || 0) + v;
+      if (enabled.has("k:" + k) && enabled.has("n:" + n)) o.all = (o.all || 0) + v;
+    };
+    for (const [key, v] of Object.entries(built.lists)) {
+      const [k, n] = key.split("|");
+      add(total, k, n, v);
+      if (enabled.has("k:" + k) && enabled.has("n:" + n)) { kinds.add(k); nets.add(n); }
+    }
+    for (const [key, v] of Object.entries(built.combos || {})) {
+      const [k, n, m] = parseCombo(key);
+      if (!NOT_FOUND.has(m)) add(found, k, n, v);
+    }
+    const some = NET.some(([n]) => !enabled.has("n:" + n) && n !== "altri");
+    UI.setCompleteness(found.all || 0, total.all || 0, `${join(KIND.filter(([k]) => kinds.has(k)).map(([k]) => KIND_MANY[k][1]))}${
+      some ? ` di ${join(NET.filter(([n]) => nets.has(n)).map(([, name]) => name))}` : ""} su OSM`);
+    for (const [key, desc] of [...KIND.map(([k, , , d]) => ["k:" + k, d]), ...NET.map(([n, , d]) => ["n:" + n, d])]) {
+      legendItems[key].querySelector(".tip").textContent = total[key]
+        ? `${desc}. Negli elenchi: ${UI.num(total[key])}, ${PCT0.format((found[key] || 0) / total[key])} su OSM` : desc;
     }
   }
+  const LISTS = [["ufficio", "ufficio", "poste"], ["cassetta", "cassetta", "poste"], ["locker", "locker", "poste"], ["puntoposte", "ritiro", "poste"],
+    ["inpost_locker", "locker", "inpost"], ["inpost_ritiro", "ritiro", "inpost"], ["amazon", "locker", "amazon"], ["fedex", "ritiro", "fedex"], ["kipoint", "ritiro", "kipoint"]];
   async function loadStatus() {
     try {
       const s = await (await fetch(`${API}/v1/status`)).json();
@@ -781,12 +853,13 @@
       else if (s.osm?.feed_status && s.osm.feed_status !== "ready") { state = "updating"; text = "Importazione dei dati OSM in corso"; }
       else if (!s.conflation || (s.pending_rebuild && lagMin > 30)) { state = "updating"; text = "Aggiornamento dei dati OSM in corso"; }
       else { state = "ok"; text = "Dati aggiornati"; }
-      showCompleteness(s.conflation);
+      built = s.conflation;
+      showCompleteness();
       const c = s.conflation || {}, unplaced = Object.values(c.unplaced || {}).reduce((a, b) => a + b, 0);
-      const lists = KIND.map(([k]) => {
-        const p = s.poste?.[k];
-        return `<div>${p ? `${esc(count(k, p.count))} di Poste, dati del ${esc(fmtDay(p.collected_at))}${p.source === "alltheplaces" ? " (tramite All The Places)" : ""}`
-          : `${KIND_NAME[k]}: dati di Poste non ancora letti`}</div>`;
+      const lists = LISTS.map(([key, k, n]) => {
+        const p = s.lists?.[key];
+        return p ? `<div>${esc(count(k, p.count))} di ${NET_NAME[n]}, dati del ${esc(fmtDay(p.collected_at))}${p.source === "alltheplaces" ? " (tramite All The Places)" : ""}</div>`
+          : `<div>${KIND_NAME[k]} ${NET_NAME[n]}: elenco non ancora letto</div>`;
       }).join("");
       UI.setStatus(state, text, `${lists}
         ${unplaced ? `<div><a href="${esc(API)}/v1/unplaced" target="_blank" rel="noopener">${UI.num(unplaced)} senza posizione</a>, non trovati su OSM: non sono sulla mappa</div>` : ""}
@@ -799,7 +872,7 @@
     }
   }
 
-  // Numeri della legenda: i tipi in tutta Italia, il resto solo per i tipi scelti.
+  // Numeri della legenda: i tipi per le reti scelte, le reti per i tipi scelti, il resto per entrambi.
   let combos = null;
   async function loadStats() {
     try {
@@ -812,9 +885,11 @@
     const n = {};
     const add = (key, v) => (n[key] = (n[key] || 0) + v);
     for (const [key, v] of Object.entries(combos)) {
-      const [k, m, t, a] = parseCombo(key);
-      add("k:" + k, v);
-      if (!enabled.has("k:" + k)) continue;
+      const [k, net, m, t, a] = parseCombo(key);
+      const kind = enabled.has("k:" + k), chosen = enabled.has("n:" + net);
+      if (chosen) add("k:" + k, v);
+      if (kind) add("n:" + net, v);
+      if (!kind || !chosen) continue;
       add("m:" + m, v);
       add("t:" + (t || "none"), v);
       if (a) add("a", v);

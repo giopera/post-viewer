@@ -22,15 +22,16 @@ const (
 	fromATP   = "alltheplaces"
 )
 
-// Fallback imports from All The Places the kinds that were never read from
-// Poste's map, or not for FallbackDays, when it has newer data.
+// Fallback imports from All The Places the lists it reads for us (Amazon and
+// Kipoint) and those of Poste that were never read from Poste's map, or not for
+// FallbackDays, when it has newer data.
 func Fallback(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error {
 	var firstErr error
 	for _, src := range Sources {
 		if src.Spider == "" {
 			continue
 		}
-		st, err := db.GetMap(ctx, pool, "poste."+src.Kind)
+		st, err := db.GetMap(ctx, pool, src.State())
 		if err != nil {
 			return err
 		}
@@ -55,23 +56,23 @@ func when(v any) time.Time {
 	return t
 }
 
-// Store replaces the places of a kind. A list much smaller than the previous
+// Store replaces the places of a list. A list much smaller than the previous
 // one is treated as an incomplete reading and kept out (unless force).
 func Store(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, src Source, places []Place, source string, at time.Time, force bool) error {
-	key := "poste." + src.Kind
+	key := src.State()
 	st, err := db.GetMap(ctx, pool, key)
 	if err != nil {
 		return err
 	}
 	old, _ := pyval.Float(st["count"])
 	if len(places) == 0 && !force {
-		return fmt.Errorf("%s: %s gave no places", src.Kind, source)
+		return fmt.Errorf("%s: %s gave no places", src.Key, source)
 	}
 	if float64(len(places)) < old*cfg.PosteMinRatio && !force {
-		slog.Warn("list looks incomplete; keeping old data", "kind", src.Kind, "count", len(places), "previous", old)
+		slog.Warn("list looks incomplete; keeping old data", "list", src.Key, "count", len(places), "previous", old)
 		return db.SetState(ctx, pool, key+".warning", map[string]any{
-			"kind": src.Kind, "count": len(places), "previous": int(old),
-			"message": "nuovo elenco incompleto (" + src.Kind + "), tenuto il precedente", "at": pyval.IsoNow(),
+			"list": src.Key, "count": len(places), "previous": int(old),
+			"message": "nuovo elenco incompleto (" + src.Key + "), tenuto il precedente", "at": pyval.IsoNow(),
 		})
 	}
 	if src.Kind == conflate.Ufficio {
@@ -109,16 +110,16 @@ func Store(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, src Sour
 			pgx.CopyFromRows(rows)); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM poste_point p WHERE kind = $1 AND NOT EXISTS (SELECT 1 FROM point_in i WHERE i.id = p.id)", src.Kind)
+		tag, err := tx.Exec(ctx, "DELETE FROM poste_point p WHERE kind = $1 AND net = $2 AND NOT EXISTS (SELECT 1 FROM point_in i WHERE i.id = p.id)", src.Kind, src.Net)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO poste_point (id, kind, geom, approx, tags, first_seen, last_seen)
-			SELECT id, kind, CASE WHEN lon IS NOT NULL THEN ST_SetSRID(ST_MakePoint(lon, lat), 4326) END, approx, tags, $1, $1
+			INSERT INTO poste_point (id, kind, net, geom, approx, tags, first_seen, last_seen)
+			SELECT id, kind, $2, CASE WHEN lon IS NOT NULL THEN ST_SetSRID(ST_MakePoint(lon, lat), 4326) END, approx, tags, $1, $1
 			FROM point_in
 			ON CONFLICT (id) DO UPDATE SET geom = EXCLUDED.geom, approx = EXCLUDED.approx, tags = EXCLUDED.tags,
-				last_seen = EXCLUDED.last_seen`, at); err != nil {
+				last_seen = EXCLUDED.last_seen, kind = EXCLUDED.kind`, at, src.Net); err != nil {
 			return err
 		}
 		if err := db.SetState(ctx, tx, key, map[string]any{
@@ -135,7 +136,7 @@ func Store(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, src Sour
 	if err != nil {
 		return err
 	}
-	slog.Info("imported places", "kind", src.Kind, "source", source, "count", len(rows), "without_position", noGeom, "approximate_position", approx)
+	slog.Info("imported places", "list", src.Key, "source", source, "count", len(rows), "without_position", noGeom, "approximate_position", approx)
 	return nil
 }
 

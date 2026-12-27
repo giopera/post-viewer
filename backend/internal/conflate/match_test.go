@@ -10,13 +10,13 @@ func TestOwner(t *testing.T) {
 		tags Tags
 		want int
 	}{
-		{Tags{"operator": "Poste Italiane"}, OfPoste},
-		{Tags{"operator": "Poste italiane S.p.A."}, OfPoste},
-		{Tags{"operator": "Posteitaliane"}, OfPoste},
-		{Tags{"brand": "Poste Italiane;DHL"}, OfPoste},
-		{Tags{"brand": "Lockeritalia"}, OfPoste},
+		{Tags{"operator": "Poste Italiane"}, Ours},
+		{Tags{"operator": "Poste italiane S.p.A."}, Ours},
+		{Tags{"operator": "Posteitaliane"}, Ours},
+		{Tags{"brand": "Poste Italiane;DHL"}, Ours},
+		{Tags{"brand": "Lockeritalia"}, Ours},
 		{Tags{"name": "Ufficio Postale"}, Unknown},
-		{Tags{"name": "Poste"}, OfPoste},
+		{Tags{"name": "Poste"}, Ours},
 		{Tags{}, Unknown},
 		{Tags{"operator": "Poste Vaticane"}, OfOthers},
 		{Tags{"operator": "Poste San Marino"}, OfOthers},
@@ -53,20 +53,20 @@ func TestTagCheck(t *testing.T) {
 		"opening_hours": "Mo-We,Fr 08:20-19:05; Th 08:20-13:35; Sa 08:20-12:35", "@incerti": "Th", "atm": "yes"}
 	osm := Tags{"operator": "Poste italiane", "ref": "42002", "contact:phone": "049 7844650",
 		"opening_hours": "Mo-Fr 08:20-19:05; Sa 08:20-12:35; PH off"}
-	st, diff := TagCheck(Ufficio, poste, osm)
+	st, diff := TagCheck(Ufficio, Poste, poste, osm)
 	if st != "ok" || diff["opening_hours"][2] != "equiv" || diff["phone"][2] != "equiv" || diff["atm"] != [3]any{} {
 		t.Error(st, diff)
 	}
 	osm["opening_hours"] = "Mo-Fr 08:20-13:35; Sa 08:20-12:35"
 	delete(osm, "contact:phone")
-	if st, diff = TagCheck(Ufficio, poste, osm); st != "conflict" || diff["phone"][2] != "missing" {
+	if st, diff = TagCheck(Ufficio, Poste, poste, osm); st != "conflict" || diff["phone"][2] != "missing" {
 		t.Error(st, diff)
 	}
 	osm["opening_hours"] = `Mo-Fr 08:20-13:35; Dec 24 off "chiuso"`
-	if st, _ = TagCheck(Ufficio, poste, osm); st != "missing" {
+	if st, _ = TagCheck(Ufficio, Poste, poste, osm); st != "missing" {
 		t.Error(st)
 	}
-	if st, _ = TagCheck(Cassetta, Tags{"ref": "L8580012", "collection_times": "Mo,We,Fr 12:00"},
+	if st, _ = TagCheck(Cassetta, Poste, Tags{"ref": "L8580012", "collection_times": "Mo,We,Fr 12:00"},
 		Tags{"ref": "L8580012", "collection_times": "Mo, We, Fr 12:00; PH off"}); st != "ok" {
 		t.Error(st)
 	}
@@ -83,15 +83,15 @@ func TestClassify(t *testing.T) {
 		{Cand{Kind: Ufficio, Ref: true, Dist: 3000}, off, "ref"},
 		{Cand{Kind: Ufficio, Dist: 40, Owner: Unknown}, off, "near"},
 		{Cand{Kind: Ufficio, Dist: 40, Owner: OfOthers}, off, ""},
-		{Cand{Kind: Ufficio, Dist: 200, Owner: OfPoste, Sim: &zero}, off, "probable"},
+		{Cand{Kind: Ufficio, Dist: 200, Owner: Ours, Sim: &zero}, off, "probable"},
 		{Cand{Kind: Ufficio, Dist: 200, Owner: Unknown}, off, "probable"},
 		{Cand{Kind: Ufficio, Dist: 200, Owner: Unknown, Sim: &zero}, off, ""},
-		{Cand{Kind: Ufficio, Dist: 400, Owner: OfPoste, Sim: &one}, off, "probable"},
-		{Cand{Kind: Ufficio, Dist: 400, Owner: OfPoste}, off, ""},
+		{Cand{Kind: Ufficio, Dist: 400, Owner: Ours, Sim: &one}, off, "probable"},
+		{Cand{Kind: Ufficio, Dist: 400, Owner: Ours}, off, ""},
 		{Cand{Kind: Cassetta, Dist: 120, Owner: Unknown}, box, "probable"},
 		{Cand{Kind: Cassetta, Dist: 20, Approx: true}, box, ""},
 		{Cand{Kind: Locker, Dist: 120, Owner: Unknown}, box, ""},
-		{Cand{Kind: Locker, Dist: 120, Owner: OfPoste}, box, "probable"},
+		{Cand{Kind: Locker, Dist: 120, Owner: Ours}, box, "probable"},
 	} {
 		if got := Classify(c.c, c.r); got != c.want {
 			t.Errorf("Classify(%+v) = %q, want %q", c.c, got, c.want)

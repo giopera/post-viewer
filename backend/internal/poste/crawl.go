@@ -228,8 +228,8 @@ func (c *Crawler) Step(ctx context.Context) (busy bool, err error) {
 		return false, err
 	}
 	if kind, _ := st["kind"].(string); kind != "" {
-		for _, src := range Sources {
-			if src.Kind == kind {
+		for _, src := range posteSources() {
+			if src.Key == kind {
 				if time.Since(when(st["started_at"])) > maxAge {
 					slog.Warn("reading too old, starting again", "kind", kind)
 					return true, c.start(ctx, src)
@@ -238,12 +238,12 @@ func (c *Crawler) Step(ctx context.Context) (busy bool, err error) {
 			}
 		}
 	}
-	for _, src := range Sources {
-		last, err := db.GetMap(ctx, c.pool, "poste."+src.Kind)
+	for _, src := range posteSources() {
+		last, err := db.GetMap(ctx, c.pool, src.State())
 		if err != nil {
 			return false, err
 		}
-		tried, err := db.GetMap(ctx, c.pool, "crawled."+src.Kind)
+		tried, err := db.GetMap(ctx, c.pool, "crawled."+src.Key)
 		if err != nil {
 			return false, err
 		}
@@ -268,7 +268,7 @@ func addCells(ctx context.Context, tx pgx.Tx, kind string, cells []Cell) error {
 func (c *Crawler) start(ctx context.Context, src Source) error {
 	cells := []Cell{{}} // offices: the first page
 	if src.Kind != conflate.Ufficio {
-		rows, err := c.pool.Query(ctx, "SELECT ST_X(geom), ST_Y(geom) FROM poste_point WHERE kind = $1 AND geom IS NOT NULL", src.Kind)
+		rows, err := c.pool.Query(ctx, "SELECT ST_X(geom), ST_Y(geom) FROM poste_point WHERE kind = $1 AND net = $2 AND geom IS NOT NULL", src.Kind, src.Net)
 		if err != nil {
 			return err
 		}
@@ -279,7 +279,7 @@ func (c *Crawler) start(ctx context.Context, src Source) error {
 		}
 		cells = Plan(Italy, pts, cellTarget)
 	}
-	slog.Info("reading Poste's map", "kind", src.Kind, "requests_at_least", len(cells))
+	slog.Info("reading Poste's map", "kind", src.Key, "requests_at_least", len(cells))
 	return pgx.BeginFunc(ctx, c.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM crawl_cell"); err != nil {
 			return err
@@ -287,10 +287,10 @@ func (c *Crawler) start(ctx context.Context, src Source) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM crawl_point"); err != nil {
 			return err
 		}
-		if err := addCells(ctx, tx, src.Kind, cells); err != nil {
+		if err := addCells(ctx, tx, src.Key, cells); err != nil {
 			return err
 		}
-		return db.SetState(ctx, tx, "crawl", map[string]any{"kind": src.Kind, "started_at": pyval.IsoNow(), "requests": 0})
+		return db.SetState(ctx, tx, "crawl", map[string]any{"kind": src.Key, "started_at": pyval.IsoNow(), "requests": 0})
 	})
 }
 
@@ -320,7 +320,7 @@ func (c *Crawler) read(ctx context.Context, src Source, st map[string]any) error
 			slog.Warn("place skipped", "err", err)
 			continue
 		}
-		batch.Queue("INSERT INTO crawl_point (id, kind, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data", p.ID, src.Kind, string(r))
+		batch.Queue("INSERT INTO crawl_point (id, kind, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data", p.ID, src.Key, string(r))
 	}
 	n, _ := pyval.Float(st["requests"])
 	st["requests"] = int(n) + 1
@@ -331,7 +331,7 @@ func (c *Crawler) read(ctx context.Context, src Source, st map[string]any) error
 		if _, err := tx.Exec(ctx, "DELETE FROM crawl_cell WHERE id = $1", id); err != nil {
 			return err
 		}
-		if err := addCells(ctx, tx, src.Kind, next(src, cell, len(raw))); err != nil {
+		if err := addCells(ctx, tx, src.Key, next(src, cell, len(raw))); err != nil {
 			return err
 		}
 		return db.SetState(ctx, tx, "crawl", st)
@@ -362,7 +362,7 @@ func (c *Crawler) giveUp(ctx context.Context, cause error) error {
 	}
 	slog.Warn("reading given up, next try in a day", "kind", kind, "err", cause)
 	return pgx.BeginFunc(ctx, c.pool, func(tx pgx.Tx) error {
-		if err := db.SetState(ctx, tx, "poste."+kind+".warning", map[string]any{"message": msg, "error": cause.Error(), "at": pyval.IsoNow()}); err != nil {
+		if err := db.SetState(ctx, tx, "list."+kind+".warning", map[string]any{"message": msg, "error": cause.Error(), "at": pyval.IsoNow()}); err != nil {
 			return err
 		}
 		for _, q := range []string{"DELETE FROM crawl_cell", "DELETE FROM crawl_point"} {
@@ -383,7 +383,7 @@ func Probe(ctx context.Context, cfg *config.Config, w io.Writer) error {
 	client := netx.Client(cfg.UserAgent, 45*time.Second)
 	rome := Cell{Lat: 41.9, Lon: 12.49, HalfLat: 0.02, HalfLon: 0.02}
 	var errs []error
-	for i, src := range Sources {
+	for i, src := range posteSources() {
 		if i > 0 {
 			time.Sleep(time.Duration(cfg.CrawlDelayMS) * time.Millisecond)
 		}
@@ -393,17 +393,17 @@ func Probe(ctx context.Context, cfg *config.Config, w io.Writer) error {
 		}
 		raw, err := ask(ctx, cfg, client, src, cell)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", src.Kind, err))
+			errs = append(errs, fmt.Errorf("%s: %w", src.Key, err))
 			continue
 		}
-		fmt.Fprintf(w, "%s: %d places\n", src.Kind, len(raw))
+		fmt.Fprintf(w, "%s: %d places\n", src.Key, len(raw))
 		if len(raw) == 0 {
 			continue
 		}
 		fmt.Fprintf(w, "  given: %s\n", raw[0])
 		p, err := ParsePoint(raw[0], src, time.Now())
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", src.Kind, err))
+			errs = append(errs, fmt.Errorf("%s: %w", src.Key, err))
 			continue
 		}
 		b, _ := json.Marshal(p)
@@ -414,7 +414,7 @@ func Probe(ctx context.Context, cfg *config.Config, w io.Writer) error {
 
 func (c *Crawler) finish(ctx context.Context, src Source, st map[string]any) error {
 	at := when(st["started_at"])
-	rows, err := c.pool.Query(ctx, "SELECT data FROM crawl_point WHERE kind = $1 ORDER BY id", src.Kind)
+	rows, err := c.pool.Query(ctx, "SELECT data FROM crawl_point WHERE kind = $1 ORDER BY id", src.Key)
 	if err != nil {
 		return err
 	}
@@ -430,18 +430,18 @@ func (c *Crawler) finish(ctx context.Context, src Source, st map[string]any) err
 		return err
 	}
 	storeErr := Store(ctx, c.cfg, c.pool, src, places, fromPoste, at, false)
-	slog.Info("reading ended", "kind", src.Kind, "requests", st["requests"], "places", len(places), "err", storeErr)
+	slog.Info("reading ended", "kind", src.Key, "requests", st["requests"], "places", len(places), "err", storeErr)
 	return pgx.BeginFunc(ctx, c.pool, func(tx pgx.Tx) error {
 		if storeErr != nil {
-			if err := db.SetState(ctx, tx, "poste."+src.Kind+".warning", map[string]any{
-				"message": "lettura della mappa di Poste non riuscita (" + src.Kind + ")", "error": storeErr.Error(), "at": pyval.IsoNow()}); err != nil {
+			if err := db.SetState(ctx, tx, src.State()+".warning", map[string]any{
+				"message": "lettura della mappa di Poste non riuscita (" + src.Key + ")", "error": storeErr.Error(), "at": pyval.IsoNow()}); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM crawl_point"); err != nil {
 			return err
 		}
-		if err := db.SetState(ctx, tx, "crawled."+src.Kind, map[string]any{"at": pyval.IsoNow(), "requests": st["requests"], "places": len(places)}); err != nil {
+		if err := db.SetState(ctx, tx, "crawled."+src.Key, map[string]any{"at": pyval.IsoNow(), "requests": st["requests"], "places": len(places)}); err != nil {
 			return err
 		}
 		return db.DeleteState(ctx, tx, "crawl")

@@ -2,9 +2,15 @@
 
 /* ---------- legenda: simboli */
 .lg-item .swatch.halo, .pie-details .sw.halo { background: rgba(124,58,237,.15); border: 2px solid #7c3aed; }
-/* uffici: cerchio, cassette: quadrato, locker: rombo */
+/* uffici: cerchio, cassette: quadrato, locker: rombo, punti di ritiro: casetta */
 .lg-item .swatch.cassetta { border-radius: 3px; }
 .lg-item .swatch.locker { border-radius: 2px; transform: rotate(45deg) scale(.85); }
+.lg-item .swatch.ritiro { border-radius: 0; clip-path: polygon(50% 0, 100% 42%, 100% 100%, 0 100%, 0 42%); }
+[data-theme="dark"] .lg-item .swatch.ritiro { background: #94a3b8 !important; }
+/* le reti non hanno un simbolo sulla mappa: una casella */
+.lg-item .swatch.check { position: relative; border: 1.5px solid var(--muted); border-radius: 3px; opacity: 1; }
+.lg-item[aria-pressed="true"] .swatch.check::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 
 /* ---------- confronto tag */
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
