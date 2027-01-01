@@ -54,7 +54,9 @@ a real answer**: look at that output first.
 
 **[All The Places](https://www.alltheplaces.xyz/)** (spiders `poste_italiane_it` and
 `poste_italiane_postboxes_it`) reads offices and boxes every week. It fills the site at the first start,
-and again if poste.it stops answering for three weeks. It has no lockers of Poste: without a reading of
+and again if poste.it stops answering for three weeks. When its run collected nothing (an empty file, as on
+26 December 2026, when poste.it refused it) the site keeps the list it has; on a new server, load the file
+of an earlier run with `post import`. It has no lockers of Poste: without a reading of
 Poste's map, the lockers on OSM are shown but not compared.
 
 ### Couriers

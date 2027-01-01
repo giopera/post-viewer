@@ -1,8 +1,10 @@
 package poste
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,10 @@ import (
 	"github.com/giopera/post-viewer/backend/internal/hours"
 	"github.com/giopera/post-viewer/backend/internal/netx"
 )
+
+// errNoPlaces is the answer of a run in which the spider collected nothing:
+// All The Places then publishes an empty file.
+var errNoPlaces = errors.New("the spider collected nothing in this run")
 
 func fetch(ctx context.Context, c *http.Client, u string) ([]byte, error) {
 	var last error
@@ -82,8 +88,14 @@ func ParseATP(b []byte, src Source) ([]Place, time.Time, error) {
 			} `json:"geometry"`
 		} `json:"features"`
 	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil, time.Time{}, errNoPlaces
+	}
 	if err := json.Unmarshal(b, &fc); err != nil {
 		return nil, time.Time{}, err
+	}
+	if len(fc.Features) == 0 {
+		return nil, time.Time{}, errNoPlaces
 	}
 	at, err := time.Parse("2006-01-02T15:04:05", strings.SplitN(fc.Attr.At, ".", 2)[0])
 	if err != nil {
