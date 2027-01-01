@@ -122,7 +122,7 @@
   ambRow.type = "button";
   ambRow.className = "lg-item lg-switch";
   ambRow.setAttribute("role", "switch");
-  ambRow.innerHTML = `<span class="swatch halo"></span><span class="name">Solo Ambigui</span><span class="lg-n"></span><span class="tip">${AMB_DESC}. Negli aggregati: anello interno</span>`;
+  ambRow.innerHTML = `<span class="swatch halo"></span><span class="name">Solo Ambigui</span><span class="lg-n"></span><span class="tip">${AMB_DESC}. Negli aggregati: Anello Interno</span>`;
   const showSwitch = () => ambRow.setAttribute("aria-checked", String(!enabled.has("a:0")));
   showSwitch();
   ambRow.addEventListener("click", () => { toggle("a:0", !enabled.has("a:0")); showSwitch(); });
@@ -131,9 +131,9 @@
   // Il tipo viene prima: i numeri degli altri gruppi sono dei soli tipi scelti.
   legendGroup("Tipo", { scope: "in Italia" }, "k:", KIND, (t, c) => `<span class="swatch ${t}" style="background:${c}"></span>`);
   legendGroup("Rete", { open: false }, "n:", NET.map(([t, name, desc]) => [t, "", name, desc]), () => '<span class="swatch check"></span>');
-  legendGroup("Abbinamento", { ring: "anello esterno" }, "m:", MATCH, (t, c) => UI.swatch(c, MARK[t]));
+  legendGroup("Abbinamento", { ring: "Anello Esterno" }, "m:", MATCH, (t, c) => UI.swatch(c, MARK[t]));
   // Chiuso alla prima visita: così le altre voci stanno tutte in una finestra alta 800 px.
-  legendGroup("Tag", { ring: "anello medio", open: false }, "t:", TAGS, (t, c) => UI.ring(c, t));
+  legendGroup("Tag", { ring: "Anello Medio", open: false }, "t:", TAGS, (t, c) => UI.ring(c, t));
   legendEl.append(ambRow);
 
   document.getElementById("dump").href = `${API}/v1/dumps/latest.osm.pbf`;
@@ -593,7 +593,7 @@
     const a = amb ? row(`<span class="sw halo"></span>`, "Ambiguo", amb) : "";
     const part = (name, rows) => (rows ? `<tr class="ring-name"><td colspan="3">Anello ${name}</td></tr>${rows}` : "");
     return `<div class="pie-details"><b>${kindsText(kinds)}</b>
-      <table>${part("esterno", m)}${part("medio", t)}${part("interno", a)}</table>
+      <table>${part("Esterno", m)}${part("Medio", t)}${part("Interno", a)}</table>
       <div class="hint">Clic per ingrandire</div></div>`;
   }
 
