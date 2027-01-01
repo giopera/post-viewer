@@ -3,6 +3,7 @@ package poste
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -40,11 +41,18 @@ func Fallback(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) error
 			continue
 		}
 		places, at, err := fetchATP(ctx, cfg, src)
-		if err == nil && at.After(have) {
+		switch {
+		case errors.Is(err, errNoPlaces) && st["collected_at"] != nil:
+			// Trying again is useless until the next weekly run.
+			slog.Warn("All The Places has no data in this run; keeping old data", "list", src.Key, "collected_at", st["collected_at"])
+			err = db.SetState(ctx, pool, src.State()+".warning", map[string]any{
+				"list": src.Key, "message": "All The Places non ha nuovi dati (" + src.Key + "), tenuto l'elenco precedente", "at": pyval.IsoNow(),
+			})
+		case err == nil && at.After(have):
 			err = Store(ctx, cfg, pool, src, places, fromATP, at, false)
 		}
 		if err != nil && firstErr == nil {
-			firstErr = err
+			firstErr = fmt.Errorf("%s: %w", src.Spider, err)
 		}
 	}
 	return firstErr

@@ -2,6 +2,7 @@ package poste
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/giopera/post-viewer/backend/internal/conflate"
@@ -91,5 +92,16 @@ func TestParseATPAmazon(t *testing.T) {
 	}
 	if c := conflate.PlaceCode(list[0].ID, conflate.Amazon, list[0].Tags); c != "amz:abbondazio" || list[0].Kind != conflate.Locker || list[0].Tags["opening_hours"] != "24/7" {
 		t.Errorf("%s %+v", c, list[0])
+	}
+}
+
+func TestParseATPEmpty(t *testing.T) {
+	for _, b := range []string{"", "\n", `{"type":"FeatureCollection","features":[]}`} {
+		if _, _, err := ParseATP([]byte(b), source("ufficio")); !errors.Is(err, errNoPlaces) {
+			t.Errorf("%q: %v", b, err)
+		}
+	}
+	if _, _, err := ParseATP([]byte(`{"type":"FeatureColl`), source("ufficio")); err == nil || errors.Is(err, errNoPlaces) {
+		t.Errorf("truncated file: %v", err)
 	}
 }
